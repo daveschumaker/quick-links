@@ -45,18 +45,31 @@ function scoreLink(link, q) {
     score += 2;
   }
 
-  // Keyword scoring
+  // Keyword scoring — use first word only for matching
+  const firstWord = q.split(/\s+/)[0];
   for (const kw of link.keywords) {
-    if (kw === q) {
+    if (kw === firstWord) {
       score += 12;
-    } else if (kw.startsWith(q)) {
+    } else if (kw.startsWith(firstWord)) {
       score += 8;
-    } else if (kw.includes(q)) {
+    } else if (kw.includes(firstWord)) {
       score += 1;
     }
   }
 
   return score;
+}
+
+/**
+ * Extract the query parameter for a searchParam link.
+ * Rule: everything after the first word is the parameter.
+ * "hn javascript tutorials" → "javascript tutorials"
+ * "hn" → "" (empty, needs query)
+ */
+function extractQueryParam(fullQuery) {
+  const parts = fullQuery.trim().split(/\s+/);
+  if (parts.length <= 1) return '';
+  return parts.slice(1).join(' ');
 }
 
 // ---- Search ----
@@ -70,7 +83,17 @@ export function search(query) {
   for (const link of linkCache) {
     const s = scoreLink(link, q);
     if (s > 0) {
-      results.push({ link, score: s });
+      // For searchParam links, extract and attach the query parameter
+      let queryParam = null;
+      if (link.searchParam) {
+        queryParam = extractQueryParam(q);
+        // Bonus: if user provided a parameter, boost this result
+        if (queryParam) {
+          // Extra boost for having a ready-to-use parameter
+          s += 6;
+        }
+      }
+      results.push({ link, score: s, queryParam });
     }
   }
 

@@ -398,7 +398,17 @@ function onSearchKeydown(e) {
       break;
     case 'Enter':
       e.preventDefault();
-      openLink(results[selectedIndex].link);
+      {
+        const { link, queryParam } = results[selectedIndex];
+        if (link.searchParam && !queryParam) {
+          // Needs a query parameter — flash warning
+          inputEl.classList.add('param-flash');
+          setTimeout(() => inputEl.classList.remove('param-flash'), 800);
+          showToast('Type a search term after the keyword', 'error');
+        } else {
+          openLink(link, queryParam);
+        }
+      }
       break;
     case 'Escape':
       inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
@@ -429,19 +439,30 @@ function renderSearchResults() {
     return;
   }
 
-  const html = results.map(({ link }, i) => {
+  const html = results.map(({ link, queryParam }, i) => {
     const sel = i === selectedIndex ? ' selected' : '';
     const domain = extractDomain(link.url);
+    // Show parameterized URL preview or "needs query" hint
+    let paramHint = '';
+    if (link.searchParam) {
+      if (queryParam) {
+        const preview = link.url.replace('{query}', queryParam);
+        paramHint = `<div class="param-preview">${esc(preview)}</div>`;
+      } else {
+        paramHint = `<div class="param-missing">needs query &mdash; type search term after keyword</div>`;
+      }
+    }
     return `
-      <div class="result-item${sel}" data-index="${i}" data-link-id="${link.id}">
+      <div class="result-item${sel}${link.searchParam && !queryParam ? ' param-warn' : ''}" data-index="${i}" data-link-id="${link.id}">
         <button class="action-btn star-btn${link.favorite ? ' favorited' : ''}" data-star-id="${link.id}" aria-label="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}">
           <svg class="icon-star"><use href="#icon-star"/></svg>
         </button>
         ${faviconHTML(link)}
         <div class="info">
-          <div class="title">${esc(link.title)}</div>
+          <div class="title">${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}</div>
           ${link.description ? `<div class="desc">${esc(link.description)}</div>` : ''}
           <div class="url-hint">${esc(domain)} &middot; Added ${formatDate(link.createdAt)}</div>
+          ${paramHint}
         </div>
         <div class="actions">
           <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
@@ -482,7 +503,14 @@ function onResultClick(e) {
   if (item) {
     const idx = parseInt(item.dataset.index, 10);
     if (!isNaN(idx) && results[idx]) {
-      openLink(results[idx].link);
+      const { link, queryParam } = results[idx];
+      if (link.searchParam && !queryParam) {
+        inputEl.classList.add('param-flash');
+        setTimeout(() => inputEl.classList.remove('param-flash'), 800);
+        showToast('Type a search term after the keyword', 'error');
+      } else {
+        openLink(link, queryParam);
+      }
     }
   }
 }
@@ -545,13 +573,17 @@ async function toggleFavorite(linkId, btnEl) {
 
 // ---- Open Link ----
 
-async function openLink(link) {
+async function openLink(link, queryParam = null) {
+  let url = link.url;
+  if (link.searchParam && queryParam) {
+    url = url.replace('{query}', encodeURIComponent(queryParam));
+  }
   inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
   clearEl.classList.remove('visible');
   await db.recordVisit(link.id);
   search.invalidateCache();
   exitSearch();
-  window.open(link.url, '_blank', 'noopener');
+  window.open(url, '_blank', 'noopener');
 }
 
 // ---- Home Panels ----
@@ -814,6 +846,17 @@ async function openModal(linkId, prefillTitle = '') {
         <input type="text" id="field-keywords" value="${isEdit ? esc(link.keywords.join(', ')) : ''}" placeholder="git, hosting, code">
       </div>
 
+      <div class="form-group form-row">
+        <label class="toggle-label">
+          <input type="checkbox" id="field-searchparam"${isEdit && link.searchParam ? ' checked' : ''}>
+          <span>Requires search parameter</span>
+        </label>
+        <div class="toggle-hint" id="searchparam-hint"${(!isEdit || !link.searchParam) ? ' style="display:none"' : ''}>
+          Put <code>{query}</code> in the URL where the search term should go.
+          <br>Example: <code>https://hn.algolia.com/?q=<strong>{query}</strong></code>
+        </div>
+      </div>
+
       <div class="form-group">
         <label>Favicon</label>
         <div class="favicon-group">
@@ -844,6 +887,8 @@ async function openModal(linkId, prefillTitle = '') {
   const descInput = overlay.querySelector('#field-desc');
   const urlInput = overlay.querySelector('#field-url');
   const kwInput = overlay.querySelector('#field-keywords');
+  const searchParamInput = overlay.querySelector('#field-searchparam');
+  const searchParamHint = overlay.querySelector('#searchparam-hint');
   const previewEl = overlay.querySelector('#favicon-preview');
   const fileInput = overlay.querySelector('#favicon-file');
   const chooseBtn = overlay.querySelector('#favicon-choose');
@@ -857,6 +902,11 @@ async function openModal(linkId, prefillTitle = '') {
   const clearError = (el) => { el.classList.remove('field-error'); };
   titleInput.addEventListener('input', () => clearError(titleInput));
   urlInput.addEventListener('input', () => clearError(urlInput));
+
+  // Toggle search param hint
+  searchParamInput.addEventListener('change', () => {
+    searchParamHint.style.display = searchParamInput.checked ? '' : 'none';
+  });
 
   const closeModal = () => {
     overlay.remove();
@@ -920,14 +970,14 @@ async function openModal(linkId, prefillTitle = '') {
       if (cropState) faviconBlob = await renderCropToBlob(cropState);
 
       if (isEdit) {
-        const changes = { title, description: descInput.value.trim(), url, keywords: kwInput.value };
+        const changes = { title, description: descInput.value.trim(), url, keywords: kwInput.value, searchParam: searchParamInput.checked };
         if (cropState) changes.favicon = faviconBlob;
         else if (faviconRemoved) changes.favicon = null;
         await db.updateLink(currentEditId, changes);
       } else {
         await db.addLink({
           title, description: descInput.value.trim(), url,
-          keywords: kwInput.value, favicon: faviconBlob,
+          keywords: kwInput.value, favicon: faviconBlob, searchParam: searchParamInput.checked,
         });
       }
 

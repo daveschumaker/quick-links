@@ -66,7 +66,7 @@ export function normalizeKeywords(raw) {
 
 // ---- Link CRUD ----
 
-export async function addLink({ title, description, url, keywords, favicon }) {
+export async function addLink({ title, description, url, keywords, favicon, searchParam }) {
   const store = await txn('links', 'readwrite');
   const link = {
     id: crypto.randomUUID(),
@@ -76,6 +76,7 @@ export async function addLink({ title, description, url, keywords, favicon }) {
     keywords: normalizeKeywords(keywords),
     favicon: favicon || null,
     favorite: false,
+    searchParam: !!searchParam,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -294,6 +295,7 @@ export async function exportData() {
     keywords: link.keywords,
     faviconBase64: await blobToBase64(link.favicon),
     favorite: link.favorite || false,
+    searchParam: link.searchParam || false,
     createdAt: link.createdAt,
     updatedAt: link.updatedAt,
   })));
@@ -326,6 +328,7 @@ export async function importData(data) {
       keywords: normalizeKeywords(link.keywords),
       favicon: base64ToBlob(link.faviconBase64),
       favorite: link.favorite || false,
+    searchParam: link.searchParam || false,
       createdAt: link.createdAt || Date.now(),
       updatedAt: link.updatedAt || Date.now(),
     };
