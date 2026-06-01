@@ -310,6 +310,19 @@ async function getAllVisits() {
   return promisify(store.getAll());
 }
 
+export async function deleteVisitsForLink(linkId) {
+  const db = await openDB();
+  const tx = db.transaction('visits', 'readwrite');
+  const store = tx.objectStore('visits');
+  const index = store.index('linkId');
+  let cursor = await promisify(index.openCursor(IDBKeyRange.only(linkId)));
+  while (cursor) {
+    cursor.delete();
+    cursor = await promisify(cursor.continue());
+  }
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = rej; });
+}
+
 // ---- Settings ----
 
 export async function getSetting(key, defaultValue = null) {

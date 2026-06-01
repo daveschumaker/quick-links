@@ -499,6 +499,20 @@ async function confirmDelete(linkId) {
   }
 }
 
+// ---- Hide from Recent ----
+
+async function hideFromRecent(linkId) {
+  try {
+    await db.deleteVisitsForLink(linkId);
+    await search.invalidateCache();
+    await renderRecentLinks();
+    showToast('Hidden from recent');
+  } catch (err) {
+    console.error('Hide failed:', err);
+    showToast('Failed to hide from recent.', 'error');
+  }
+}
+
 // ---- Open Link ----
 
 async function openLink(link) {
@@ -522,7 +536,7 @@ export async function renderRecentLinks() {
     return;
   }
 
-  let html = '<div class="recent-heading">Recently Used</div>';
+  let html = '<div class="recent-heading">Recently Visited</div>';
   for (const { link } of visits) {
     const domain = extractDomain(link.url);
     html += `
@@ -536,8 +550,8 @@ export async function renderRecentLinks() {
           <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
             <svg><use href="#icon-edit"/></svg>
           </button>
-          <button class="action-btn" data-delete-id="${link.id}" aria-label="Delete" title="Delete">
-            <svg><use href="#icon-trash"/></svg>
+          <button class="action-btn" data-hide-id="${link.id}" aria-label="Hide from recent" title="Hide from recent">
+            <svg><use href="#icon-hide"/></svg>
           </button>
         </div>
       </div>
@@ -550,9 +564,9 @@ export async function renderRecentLinks() {
       e.stopPropagation();
       openModal(el.dataset.linkId);
     });
-    el.querySelector('[data-delete-id]')?.addEventListener('click', (e) => {
+    el.querySelector('[data-hide-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      confirmDelete(el.dataset.linkId);
+      hideFromRecent(el.dataset.linkId);
     });
     el.addEventListener('click', () => {
       const id = el.dataset.linkId;
