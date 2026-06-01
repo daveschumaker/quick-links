@@ -18,13 +18,6 @@ async function init() {
 
     // Render recent links (and toggle empty state)
     await renderRecentLinks();
-
-    // Focus search on desktop (skip on mobile to avoid keyboard popup)
-    const isMobile = window.matchMedia('(hover: none)').matches;
-    if (!isMobile) {
-      const input = document.querySelector('.search-input');
-      if (input) input.focus();
-    }
   } catch (err) {
     console.error('Quick Links init failed:', err);
     document.getElementById('app').innerHTML = `

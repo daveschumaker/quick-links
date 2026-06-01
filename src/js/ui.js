@@ -4,7 +4,7 @@ import * as db from './db.js';
 import * as search from './search.js';
 
 // ---- Constants ----
-const AVATAR_COLORS = ['#e06c75', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2'];
+const AVATAR_COLORS = ['#43f08a', '#8affb8', '#2c7a4d', '#61afef', '#c678dd', '#e5c07b'];
 
 function avatarColor(title) {
   return AVATAR_COLORS[(title || '?').toLowerCase().charCodeAt(0) % AVATAR_COLORS.length];
@@ -17,10 +17,10 @@ let dropdownOpen = false;
 let currentEditId = null;
 let faviconRemoved = false;
 let cropState = null;
-// cropState: { img, scale, offset:{x,y}, dispW, dispH, minOffset:{x,y}, canDrag }
 
 // ---- DOM refs (set during render) ----
 let inputEl, dropdownEl, recentEl, fabEl, clearEl;
+let termCaret, caretMirror;
 
 // ---- Toast Notifications ----
 
@@ -41,9 +41,9 @@ function showToast(message, type = 'success', duration = 2500) {
 
 function letterAvatarHTML(title, size = 32) {
   const letter = (title || '?').charAt(0).toUpperCase();
-  const bg = avatarColor(title || '');
+  const accent = avatarColor(title || '');
   const fontSize = Math.round(size * 0.47);
-  return `<div class="letter-avatar" style="width:${size}px;height:${size}px;background:${bg};font-size:${fontSize}px">${letter}</div>`;
+  return `<div class="letter-avatar" style="width:${size}px;height:${size}px;font-size:${fontSize}px;--avatar-accent:${accent}">${letter}</div>`;
 }
 
 function faviconHTML(link, size = 32) {
@@ -52,6 +52,43 @@ function faviconHTML(link, size = 32) {
     return `<img class="favicon" src="${url}" width="${size}" height="${size}" alt="" data-favicon-url="${url}">`;
   }
   return letterAvatarHTML(link.title, size);
+}
+
+// ---- Terminal Block Caret ----
+
+function setupCaret(wrap, input) {
+  termCaret = document.createElement('span');
+  termCaret.className = 'term-caret';
+  caretMirror = document.createElement('span');
+  caretMirror.className = 'caret-mirror';
+  wrap.appendChild(caretMirror);
+  wrap.appendChild(termCaret);
+
+  function updateCaret() {
+    const cs = getComputedStyle(input);
+    caretMirror.style.font = cs.font;
+    caretMirror.style.letterSpacing = cs.letterSpacing;
+    caretMirror.textContent = input.value;
+    const p = parseFloat(cs.paddingLeft) || 0;
+    const textW = caretMirror.getBoundingClientRect().width;
+    termCaret.style.transform = `translateX(${p + textW - input.scrollLeft}px)`;
+  }
+
+  const showCaret = () => { termCaret.classList.add('visible'); updateCaret(); };
+  const hideCaret = () => { termCaret.classList.remove('visible'); };
+
+  input.addEventListener('input', updateCaret);
+  input.addEventListener('scroll', updateCaret);
+  input.addEventListener('focus', showCaret);
+  input.addEventListener('blur', hideCaret);
+  window.addEventListener('resize', updateCaret);
+
+  // Fonts may not be loaded yet — recalculate once they are
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(updateCaret);
+  }
+
+  return { showCaret, updateCaret };
 }
 
 // ---- Crop System ----
@@ -66,7 +103,6 @@ function renderCropToBlob(state) {
       canvas.height = CROP_SIZE;
       const ctx = canvas.getContext('2d');
       const { img, scale, offset } = state;
-      // Map viewport offset to source image coordinates
       const srcX = Math.max(0, -offset.x / scale);
       const srcY = Math.max(0, -offset.y / scale);
       const srcW = CROP_SIZE / scale;
@@ -107,17 +143,13 @@ function setupCropPreview(previewEl, file) {
       const canDrag = Math.round(dispW) > CROP_SIZE || Math.round(dispH) > CROP_SIZE;
 
       cropState = {
-        img,
-        objectURL,
-        scale,
+        img, objectURL, scale,
         offset: { x: ox, y: oy },
-        dispW,
-        dispH,
+        dispW, dispH,
         minOffset: { x: CROP_SIZE - dispW, y: CROP_SIZE - dispH },
         canDrag,
       };
 
-      // Build crop UI
       previewEl.innerHTML = '';
       previewEl.classList.add('crop-active');
       previewEl.classList.remove('has-image');
@@ -203,15 +235,16 @@ function clearCropState() {
 export function renderApp(root) {
   root.innerHTML = '';
 
-  // Page header (always visible)
+  // Page header
   const header = document.createElement('div');
   header.className = 'page-header';
   header.innerHTML = `
     <svg class="header-icon"><use href="#icon-link"/></svg>
-    <h1>Quick Links <span class="version">v1.0</span></h1>
+    <h1>Quick <span class="logo-accent">Links</span></h1>
+    <span class="hud-status">v1.0</span>
     <div class="header-actions">
-      <button class="header-btn" id="btn-import" title="Import links">Import</button>
-      <button class="header-btn" id="btn-export" title="Export links">Export</button>
+      <button class="header-btn" id="btn-import">import</button>
+      <button class="header-btn" id="btn-export">export</button>
       <input type="file" id="import-file" accept=".json" class="hidden">
     </div>
   `;
@@ -231,20 +264,36 @@ export function renderApp(root) {
   dropdownEl = searchContainer.querySelector('.results-dropdown');
   clearEl = searchContainer.querySelector('.search-clear');
 
+  // Terminal block caret
+  const searchWrap = searchContainer.querySelector('.search-wrap');
+  const caretCtrl = setupCaret(searchWrap, inputEl);
+
   // Recent section
   recentEl = document.createElement('div');
   recentEl.className = 'recent-section';
 
-  // FAB
+  // FAB — circle that expands into pill on hover
   fabEl = document.createElement('button');
   fabEl.className = 'fab pulse';
   fabEl.setAttribute('aria-label', 'Add link');
-  fabEl.innerHTML = '<svg><use href="#icon-plus"/></svg>';
+  fabEl.innerHTML = '<svg><use href="#icon-plus"/></svg><span class="fab-label" aria-hidden="true">Add link</span>';
+
+  // Fixed footer
+  const footer = document.createElement('footer');
+  footer.className = 'app-footer';
+  footer.innerHTML = `
+    <div class="footer-inner">
+      <button class="footer-link" id="btn-about">about</button>
+      <span class="footer-sep">//</span>
+      <span class="footer-note">local-first &middot; stored privately in your browser</span>
+    </div>
+  `;
 
   root.appendChild(header);
   root.appendChild(searchContainer);
   root.appendChild(recentEl);
   document.body.appendChild(fabEl);
+  document.body.appendChild(footer);
 
   // Events
   inputEl.addEventListener('input', onSearchInput);
@@ -265,6 +314,16 @@ export function renderApp(root) {
   header.querySelector('#btn-export').addEventListener('click', onExport);
   header.querySelector('#btn-import').addEventListener('click', () => importFile.click());
   importFile.addEventListener('change', (e) => onImport(e));
+
+  // About
+  footer.querySelector('#btn-about').addEventListener('click', openAboutModal);
+
+  // Focus on desktop
+  const isMobile = window.matchMedia('(hover: none)').matches;
+  if (!isMobile) {
+    inputEl.focus();
+    caretCtrl.showCaret();
+  }
 }
 
 // ---- Search Input Handlers ----
@@ -339,6 +398,15 @@ function renderResults() {
     dropdownEl.innerHTML = `<div class="no-results">No links found · <button class="no-results-add" data-add-query="${esc(query)}">Add it?</button></div>`;
     dropdownEl.classList.remove('hidden');
     dropdownOpen = true;
+
+    const addBtn = dropdownEl.querySelector('.no-results-add');
+    if (addBtn) {
+      addBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeDropdown();
+        openModal(null, addBtn.dataset.addQuery);
+      });
+    }
     return;
   }
 
@@ -351,7 +419,7 @@ function renderResults() {
         <div class="info">
           <div class="title">${esc(link.title)}</div>
           ${link.description ? `<div class="desc">${esc(link.description)}</div>` : ''}
-          <div class="url-hint">${esc(domain)} · Added ${formatDate(link.createdAt)}</div>
+          <div class="url-hint">${esc(domain)} &middot; Added ${formatDate(link.createdAt)}</div>
         </div>
         <div class="actions">
           <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
@@ -369,35 +437,22 @@ function renderResults() {
   dropdownEl.classList.remove('hidden');
   dropdownOpen = true;
 
-  // Click handlers — use event delegation
   dropdownEl.addEventListener('click', onResultClick);
-
-  // "Add it?" button for no results
-  const addBtn = dropdownEl.querySelector('.no-results-add');
-  if (addBtn) {
-    addBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      closeDropdown();
-      openModal(null, addBtn.dataset.addQuery);
-    });
-  }
+}
 
 function onResultClick(e) {
-  // Edit button
   const editBtn = e.target.closest('[data-edit-id]');
   if (editBtn) {
     e.stopPropagation();
     openModal(editBtn.dataset.editId);
     return;
   }
-  // Delete button
   const deleteBtn = e.target.closest('[data-delete-id]');
   if (deleteBtn) {
     e.stopPropagation();
     confirmDelete(deleteBtn.dataset.deleteId);
     return;
   }
-  // Result item
   const item = e.target.closest('.result-item');
   if (item) {
     const idx = parseInt(item.dataset.index, 10);
@@ -418,9 +473,7 @@ function updateSelected() {
 function closeDropdown() {
   dropdownOpen = false;
   dropdownEl.classList.add('hidden');
-  // Remove event listener to avoid duplicates
   dropdownEl.removeEventListener('click', onResultClick);
-  // Revoke any object URLs for favicons
   dropdownEl.querySelectorAll('[data-favicon-url]').forEach(img => {
     URL.revokeObjectURL(img.dataset.faviconUrl);
   });
@@ -493,17 +546,14 @@ export async function renderRecentLinks() {
   recentEl.innerHTML = html;
 
   recentEl.querySelectorAll('.recent-item').forEach(el => {
-    // Edit
     el.querySelector('[data-edit-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       openModal(el.dataset.linkId);
     });
-    // Delete
     el.querySelector('[data-delete-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       confirmDelete(el.dataset.linkId);
     });
-    // Open
     el.addEventListener('click', () => {
       const id = el.dataset.linkId;
       const link = links.find(l => l.id === id);
@@ -526,7 +576,6 @@ async function openModal(linkId, prefillTitle = '') {
     if (!link) return;
   }
 
-  // Close dropdown if open
   closeDropdown();
 
   const hasExistingFavicon = isEdit && link.favicon;
@@ -588,7 +637,6 @@ async function openModal(linkId, prefillTitle = '') {
   document.body.appendChild(overlay);
   fabEl.classList.add('hidden');
 
-  // Elements
   const titleInput = overlay.querySelector('#field-title');
   const descInput = overlay.querySelector('#field-desc');
   const urlInput = overlay.querySelector('#field-url');
@@ -601,19 +649,15 @@ async function openModal(linkId, prefillTitle = '') {
   const deleteBtn = overlay.querySelector('#btn-delete');
   const backBtn = overlay.querySelector('.modal-back');
 
-  // Focus title
   titleInput.focus();
 
-  // Clear error borders on input
   const clearError = (el) => { el.classList.remove('field-error'); };
   titleInput.addEventListener('input', () => clearError(titleInput));
   urlInput.addEventListener('input', () => clearError(urlInput));
 
-  // Close
   const closeModal = () => {
     overlay.remove();
     fabEl.classList.remove('hidden');
-    // Clean up object URLs
     const img = previewEl.querySelector('img');
     if (img && img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
     clearCropState();
@@ -624,29 +668,23 @@ async function openModal(linkId, prefillTitle = '') {
     if (e.target === overlay) closeModal();
   });
 
-  // ---- Favicon: choose file ----
+  // Favicon choose
   chooseBtn.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files[0];
     if (!file) return;
     fileInput.value = '';
-
-    // Clean up previous state
     const oldImg = previewEl.querySelector('img');
     if (oldImg && oldImg.src.startsWith('blob:')) URL.revokeObjectURL(oldImg.src);
     clearCropState();
     faviconRemoved = false;
-
     try {
       await setupCropPreview(previewEl, file);
-      // Show remove button
       removeBtn.classList.remove('hidden');
-    } catch (err) {
-      // setupCropPreview already showed a toast
-    }
+    } catch (_) {}
   });
 
-  // ---- Favicon: remove ----
+  // Favicon remove
   removeBtn.addEventListener('click', () => {
     faviconRemoved = true;
     clearCropState();
@@ -657,17 +695,12 @@ async function openModal(linkId, prefillTitle = '') {
     removeBtn.classList.add('hidden');
   });
 
-  // ---- Save ----
+  // Save
   saveBtn.addEventListener('click', async () => {
     const title = titleInput.value.trim();
     const url = urlInput.value.trim();
-
-    // Validate
     let valid = true;
-    if (!title) {
-      titleInput.classList.add('field-error');
-      valid = false;
-    }
+    if (!title) { titleInput.classList.add('field-error'); valid = false; }
     if (!url) {
       urlInput.classList.add('field-error');
       showToast('URL is required.', 'error');
@@ -683,32 +716,18 @@ async function openModal(linkId, prefillTitle = '') {
     saveBtn.textContent = 'Saving…';
 
     try {
-      // Render crop to blob if crop is active
       let faviconBlob = null;
-      if (cropState) {
-        faviconBlob = await renderCropToBlob(cropState);
-      }
+      if (cropState) faviconBlob = await renderCropToBlob(cropState);
 
       if (isEdit) {
-        const changes = {
-          title,
-          description: descInput.value.trim(),
-          url,
-          keywords: kwInput.value,
-        };
-        if (cropState) {
-          changes.favicon = faviconBlob;
-        } else if (faviconRemoved) {
-          changes.favicon = null;
-        }
+        const changes = { title, description: descInput.value.trim(), url, keywords: kwInput.value };
+        if (cropState) changes.favicon = faviconBlob;
+        else if (faviconRemoved) changes.favicon = null;
         await db.updateLink(currentEditId, changes);
       } else {
         await db.addLink({
-          title,
-          description: descInput.value.trim(),
-          url,
-          keywords: kwInput.value,
-          favicon: faviconBlob,
+          title, description: descInput.value.trim(), url,
+          keywords: kwInput.value, favicon: faviconBlob,
         });
       }
 
@@ -724,7 +743,7 @@ async function openModal(linkId, prefillTitle = '') {
     }
   });
 
-  // ---- Delete (from modal) ----
+  // Delete
   if (deleteBtn) {
     deleteBtn.addEventListener('click', async () => {
       if (!confirm(`Delete "${link.title}"?`)) return;
@@ -743,14 +762,46 @@ async function openModal(linkId, prefillTitle = '') {
     });
   }
 
-  // Escape to close
   const onKey = (e) => {
-    if (e.key === 'Escape') {
-      closeModal();
-      document.removeEventListener('keydown', onKey);
-    }
+    if (e.key === 'Escape') { closeModal(); document.removeEventListener('keydown', onKey); }
   };
   document.addEventListener('keydown', onKey);
+}
+
+// ---- About Modal ----
+
+function openAboutModal() {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal about-modal">
+      <div class="modal-header">
+        <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
+        <div class="modal-title">About</div>
+      </div>
+      <div class="about-body">
+        <p>Quick Links is a local-first bookmark launcher &mdash; a fast, keyboard-driven way to find and open the sites you reach for most.</p>
+        <p>Start typing to match links by title or keyword, then press Enter to open the top hit. Everything lives privately in your browser; nothing is sent to a server. Use Import / Export to back up your links or carry them to another browser.</p>
+        <div class="about-keys">
+          <span><kbd>Enter</kbd> open top hit</span>
+          <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> navigate</span>
+          <span><kbd>Esc</kbd> clear</span>
+        </div>
+        <p class="about-meta">Quick Links v1.0 &middot; data stored locally via IndexedDB</p>
+      </div>
+      <div class="modal-footer">
+        <span></span>
+        <button class="btn-save" id="about-close">Close</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  fabEl.classList.add('hidden');
+
+  const close = () => { overlay.remove(); fabEl.classList.remove('hidden'); };
+  overlay.querySelector('.modal-back').addEventListener('click', close);
+  overlay.querySelector('#about-close').addEventListener('click', close);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 }
 
 // ---- Import / Export Handlers ----
@@ -793,11 +844,8 @@ async function onImport(e) {
   try {
     const text = await file.text();
     let data;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      throw new Error('File is not valid JSON.');
-    }
+    try { data = JSON.parse(text); }
+    catch { throw new Error('File is not valid JSON.'); }
     if (!data.version || !Array.isArray(data.links)) {
       throw new Error('Not a valid Quick Links export file.');
     }
@@ -833,18 +881,12 @@ function formatDate(ts) {
   if (!ts) return '';
   const d = new Date(ts);
   const now = new Date();
-  const diffMs = now - d;
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-  if (diffDays === 0) {
-    return 'today';
-  } else if (diffDays === 1) {
-    return 'yesterday';
-  } else if (diffDays < 7) {
-    return `${diffDays}d ago`;
-  } else if (d.getFullYear() === now.getFullYear()) {
+  const diffDays = Math.floor((now - d) / (1000 * 60 * 60 * 24));
+  if (diffDays === 0) return 'today';
+  if (diffDays === 1) return 'yesterday';
+  if (diffDays < 7) return `${diffDays}d ago`;
+  if (d.getFullYear() === now.getFullYear()) {
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  } else {
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   }
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
