@@ -13,13 +13,13 @@ function avatarColor(title) {
 // ---- State ----
 let results = [];
 let selectedIndex = 0;
-let dropdownOpen = false;
+let searchActive = false;
 let currentEditId = null;
 let faviconRemoved = false;
 let cropState = null;
 
 // ---- DOM refs (set during render) ----
-let inputEl, dropdownEl, recentEl, fabEl, clearEl;
+let inputEl, panelEl, fabEl, clearEl;
 let termCaret, caretMirror;
 
 // ---- Toast Notifications ----
@@ -83,7 +83,6 @@ function setupCaret(wrap, input) {
   input.addEventListener('blur', hideCaret);
   window.addEventListener('resize', updateCaret);
 
-  // Fonts may not be loaded yet — recalculate once they are
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(updateCaret);
   }
@@ -258,19 +257,17 @@ export function renderApp(root) {
       <input type="text" class="search-input" placeholder="Search links..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       <button class="search-clear" aria-label="Clear search"><svg><use href="#icon-x"/></svg></button>
     </div>
-    <div class="results-dropdown hidden"></div>
   `;
   inputEl = searchContainer.querySelector('.search-input');
-  dropdownEl = searchContainer.querySelector('.results-dropdown');
   clearEl = searchContainer.querySelector('.search-clear');
 
   // Terminal block caret
   const searchWrap = searchContainer.querySelector('.search-wrap');
   const caretCtrl = setupCaret(searchWrap, inputEl);
 
-  // Recent section
-  recentEl = document.createElement('div');
-  recentEl.className = 'recent-section';
+  // Panel area (reused for search results + home panels)
+  panelEl = document.createElement('div');
+  panelEl.className = 'recent-section';
 
   // FAB — circle that expands into pill on hover
   fabEl = document.createElement('button');
@@ -291,23 +288,15 @@ export function renderApp(root) {
 
   root.appendChild(header);
   root.appendChild(searchContainer);
-  root.appendChild(recentEl);
+  root.appendChild(panelEl);
   document.body.appendChild(fabEl);
   document.body.appendChild(footer);
 
   // Events
   inputEl.addEventListener('input', onSearchInput);
   inputEl.addEventListener('keydown', onSearchKeydown);
-  inputEl.addEventListener('focus', onSearchFocus);
   clearEl.addEventListener('click', onClearSearch);
   fabEl.addEventListener('click', () => openModal(null));
-
-  // Close dropdown on outside click
-  document.addEventListener('click', (e) => {
-    if (dropdownOpen && !e.target.closest('.search-container')) {
-      closeDropdown();
-    }
-  });
 
   // Import / Export
   const importFile = header.querySelector('#import-file');
@@ -334,7 +323,7 @@ function onSearchInput() {
   const val = inputEl.value;
   clearEl.classList.toggle('visible', val.length > 0);
   if (val.trim() === '') {
-    closeDropdown();
+    exitSearch();
     return;
   }
   debouncedSearch(val);
@@ -343,22 +332,31 @@ function onSearchInput() {
 function onClearSearch() {
   inputEl.value = '';
   clearEl.classList.remove('visible');
-  closeDropdown();
+  exitSearch();
   inputEl.focus();
 }
 
 function performSearch(query) {
   results = search.search(query);
   selectedIndex = 0;
-  renderResults();
+  searchActive = true;
+  renderSearchResults();
+}
+
+function exitSearch() {
+  if (!searchActive) return;
+  searchActive = false;
+  results = [];
+  selectedIndex = 0;
+  renderPanels();
 }
 
 function onSearchKeydown(e) {
-  if (!dropdownOpen || results.length === 0) {
+  if (!searchActive || results.length === 0) {
     if (e.key === 'Escape') {
       inputEl.value = '';
       clearEl.classList.remove('visible');
-      closeDropdown();
+      exitSearch();
     }
     return;
   }
@@ -379,34 +377,31 @@ function onSearchKeydown(e) {
       openLink(results[selectedIndex].link);
       break;
     case 'Escape':
-      closeDropdown();
+      inputEl.value = '';
+      clearEl.classList.remove('visible');
+      exitSearch();
       break;
   }
 }
 
-function onSearchFocus() {
-  if (inputEl.value.trim() && !dropdownOpen) {
-    performSearch(inputEl.value);
-  }
-}
+// ---- Search Results Rendering (inline in panel) ----
 
-// ---- Results Rendering ----
+function renderSearchResults() {
+  // Revoke any previous favicon URLs
+  panelEl.querySelectorAll('[data-favicon-url]').forEach(img => {
+    URL.revokeObjectURL(img.dataset.faviconUrl);
+  });
 
-function renderResults() {
   if (results.length === 0) {
     const query = inputEl.value.trim();
-    dropdownEl.innerHTML = `<div class="no-results">No links found · <button class="no-results-add" data-add-query="${esc(query)}">Add it?</button></div>`;
-    dropdownEl.classList.remove('hidden');
-    dropdownOpen = true;
-
-    const addBtn = dropdownEl.querySelector('.no-results-add');
-    if (addBtn) {
-      addBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        closeDropdown();
-        openModal(null, addBtn.dataset.addQuery);
-      });
-    }
+    panelEl.innerHTML = `
+      <div class="recent-heading">Search Results</div>
+      <div class="no-results">No links found · <button class="no-results-add" data-add-query="${esc(query)}">Add it?</button></div>
+    `;
+    panelEl.querySelector('.no-results-add')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openModal(null, e.target.dataset.addQuery);
+    });
     return;
   }
 
@@ -436,15 +431,11 @@ function renderResults() {
     `;
   }).join('');
 
-  dropdownEl.innerHTML = html;
-  dropdownEl.classList.remove('hidden');
-  dropdownOpen = true;
-
-  dropdownEl.addEventListener('click', onResultClick);
+  panelEl.innerHTML = `<div class="recent-heading">Search Results</div>${html}`;
+  panelEl.addEventListener('click', onResultClick);
 }
 
 function onResultClick(e) {
-  // Star toggle
   const starBtn = e.target.closest('[data-star-id]');
   if (starBtn) {
     e.stopPropagation();
@@ -473,20 +464,11 @@ function onResultClick(e) {
 }
 
 function updateSelected() {
-  dropdownEl.querySelectorAll('.result-item').forEach((el, i) => {
+  panelEl.querySelectorAll('.result-item').forEach((el, i) => {
     el.classList.toggle('selected', i === selectedIndex);
   });
-  const sel = dropdownEl.querySelector('.result-item.selected');
+  const sel = panelEl.querySelector('.result-item.selected');
   if (sel) sel.scrollIntoView({ block: 'nearest' });
-}
-
-function closeDropdown() {
-  dropdownOpen = false;
-  dropdownEl.classList.add('hidden');
-  dropdownEl.removeEventListener('click', onResultClick);
-  dropdownEl.querySelectorAll('[data-favicon-url]').forEach(img => {
-    URL.revokeObjectURL(img.dataset.faviconUrl);
-  });
 }
 
 // ---- Confirm Delete ----
@@ -498,10 +480,9 @@ async function confirmDelete(linkId) {
   try {
     await db.deleteLink(linkId);
     await search.invalidateCache();
-    await renderPanels();
-    closeDropdown();
     inputEl.value = '';
     clearEl.classList.remove('visible');
+    exitSearch();
     showToast(`Deleted "${link.title}"`);
   } catch (err) {
     console.error('Delete failed:', err);
@@ -527,12 +508,10 @@ async function toggleFavorite(linkId, btnEl) {
   try {
     await db.toggleFavorite(linkId);
     await search.invalidateCache();
-    // Toggle the button visual without re-rendering the dropdown
     const isFav = btnEl.classList.toggle('favorited');
     btnEl.setAttribute('aria-label', isFav ? 'Remove from favorites' : 'Add to favorites');
     btnEl.setAttribute('title', isFav ? 'Remove from favorites' : 'Add to favorites');
-    // Update panels below
-    await renderPanels();
+    // Re-render panels underneath (won't replace search results)
     showToast(isFav ? 'Added to favorites' : 'Removed from favorites');
   } catch (err) {
     console.error('Toggle favorite failed:', err);
@@ -543,18 +522,19 @@ async function toggleFavorite(linkId, btnEl) {
 // ---- Open Link ----
 
 async function openLink(link) {
-  closeDropdown();
   inputEl.value = '';
   clearEl.classList.remove('visible');
   await db.recordVisit(link.id);
   search.invalidateCache();
-  renderPanels();
+  exitSearch();
   window.open(link.url, '_blank', 'noopener');
 }
 
-// ---- Recent Links ----
+// ---- Home Panels ----
 
 export async function renderPanels() {
+  if (searchActive) return; // Don't overwrite search results
+
   const links = search.getCache();
   const [favorites, visits, mostVisited] = await Promise.all([
     Promise.resolve(links.filter(l => l.favorite)),
@@ -562,14 +542,18 @@ export async function renderPanels() {
     db.getMostVisited(10),
   ]);
 
+  // Revoke any previous favicon URLs
+  panelEl.querySelectorAll('[data-favicon-url]').forEach(img => {
+    URL.revokeObjectURL(img.dataset.faviconUrl);
+  });
+
   if (favorites.length === 0 && visits.length === 0 && mostVisited.length === 0) {
-    recentEl.innerHTML = '';
+    panelEl.innerHTML = '';
     return;
   }
 
   let html = '';
 
-  // 01 // Favorites
   if (favorites.length > 0) {
     html += '<div class="recent-heading">Favorites</div>';
     for (const link of favorites) {
@@ -577,15 +561,13 @@ export async function renderPanels() {
     }
   }
 
-  // 02 // Recently Visited
   if (visits.length > 0) {
     html += '<div class="recent-heading">Recently Visited</div>';
     for (const { link } of visits) {
-      html += buildPanelItem(link, true); // true = show hide button
+      html += buildPanelItem(link, true);
     }
   }
 
-  // 03 // Most Visited
   if (mostVisited.length > 0) {
     html += '<div class="recent-heading">Most Visited</div>';
     for (const { link, visitCount } of mostVisited) {
@@ -593,8 +575,8 @@ export async function renderPanels() {
     }
   }
 
-  recentEl.innerHTML = html;
-  attachPanelEvents(recentEl, links);
+  panelEl.innerHTML = html;
+  attachPanelEvents(panelEl, links);
 }
 
 function buildPanelItem(link, showHide = false, visitCount = null) {
@@ -624,23 +606,19 @@ function buildPanelItem(link, showHide = false, visitCount = null) {
 
 function attachPanelEvents(container, links) {
   container.querySelectorAll('.recent-item').forEach(el => {
-    // Star toggle
     el.querySelector('[data-panel-star-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       const btn = e.currentTarget;
       toggleFavoritePanel(btn.dataset.panelStarId, btn);
     });
-    // Edit
     el.querySelector('[data-edit-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       openModal(el.dataset.linkId);
     });
-    // Hide (only on Recently Visited items)
     el.querySelector('[data-hide-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       hideFromRecent(el.dataset.linkId);
     });
-    // Open
     el.addEventListener('click', () => {
       const id = el.dataset.linkId;
       const link = links.find(l => l.id === id);
@@ -675,8 +653,6 @@ async function openModal(linkId, prefillTitle = '') {
     link = await db.getLink(linkId);
     if (!link) return;
   }
-
-  closeDropdown();
 
   const hasExistingFavicon = isEdit && link.favicon;
 
@@ -768,7 +744,6 @@ async function openModal(linkId, prefillTitle = '') {
     if (e.target === overlay) closeModal();
   });
 
-  // Favicon choose
   chooseBtn.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files[0];
@@ -784,7 +759,6 @@ async function openModal(linkId, prefillTitle = '') {
     } catch (_) {}
   });
 
-  // Favicon remove
   removeBtn.addEventListener('click', () => {
     faviconRemoved = true;
     clearCropState();
@@ -795,7 +769,6 @@ async function openModal(linkId, prefillTitle = '') {
     removeBtn.classList.add('hidden');
   });
 
-  // Save
   saveBtn.addEventListener('click', async () => {
     const title = titleInput.value.trim();
     const url = urlInput.value.trim();
@@ -843,7 +816,6 @@ async function openModal(linkId, prefillTitle = '') {
     }
   });
 
-  // Delete
   if (deleteBtn) {
     deleteBtn.addEventListener('click', async () => {
       if (!confirm(`Delete "${link.title}"?`)) return;
