@@ -414,10 +414,10 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 }
 .sort-btn {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  padding: 4px 10px;
+  padding: 5px 10px;
   border-radius: 5px;
   color: var(--text-dim);
   background: #0a160f;
@@ -434,6 +434,8 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   border-color: var(--green-dim);
   background: rgba(67, 240, 138, 0.08);
   text-shadow: var(--bloom);
+  border-color: var(--green);
+  box-shadow: 0 0 8px -3px rgba(67, 240, 138, 0.4);
 }
 
 /* Visit count badge */

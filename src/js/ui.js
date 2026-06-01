@@ -642,7 +642,7 @@ async function renderAllLinks() {
     return allLinksDir === 'desc' ? -cmp : cmp;
   });
 
-  const dirIcon = allLinksDir === 'desc' ? '▾' : '▴';
+  const dirIcon = allLinksDir === 'desc' ? '▼' : '▲';
   const sortButtons = [
     { key: 'createdAt', label: 'Date Added' },
     { key: 'lastVisited', label: 'Last Visited' },
