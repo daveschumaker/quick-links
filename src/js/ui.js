@@ -330,7 +330,7 @@ function onSearchInput() {
 }
 
 function onClearSearch() {
-  inputEl.value = '';
+  inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
   clearEl.classList.remove('visible');
   exitSearch();
   inputEl.focus();
@@ -354,7 +354,7 @@ function exitSearch() {
 function onSearchKeydown(e) {
   if (!searchActive || results.length === 0) {
     if (e.key === 'Escape') {
-      inputEl.value = '';
+      inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
       clearEl.classList.remove('visible');
       exitSearch();
     }
@@ -377,7 +377,7 @@ function onSearchKeydown(e) {
       openLink(results[selectedIndex].link);
       break;
     case 'Escape':
-      inputEl.value = '';
+      inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
       clearEl.classList.remove('visible');
       exitSearch();
       break;
@@ -480,7 +480,7 @@ async function confirmDelete(linkId) {
   try {
     await db.deleteLink(linkId);
     await search.invalidateCache();
-    inputEl.value = '';
+    inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
     clearEl.classList.remove('visible');
     exitSearch();
     showToast(`Deleted "${link.title}"`);
@@ -522,7 +522,7 @@ async function toggleFavorite(linkId, btnEl) {
 // ---- Open Link ----
 
 async function openLink(link) {
-  inputEl.value = '';
+  inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
   clearEl.classList.remove('visible');
   await db.recordVisit(link.id);
   search.invalidateCache();
