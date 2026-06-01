@@ -351,7 +351,7 @@ function renderResults() {
         <div class="info">
           <div class="title">${esc(link.title)}</div>
           ${link.description ? `<div class="desc">${esc(link.description)}</div>` : ''}
-          <div class="url-hint">${esc(domain)}</div>
+          <div class="url-hint">${esc(domain)} · Added ${formatDate(link.createdAt)}</div>
         </div>
         <div class="actions">
           <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
@@ -539,6 +539,8 @@ async function openModal(linkId, prefillTitle = '') {
         <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
         <div class="modal-title">${isEdit ? 'Edit Link' : 'Add Link'}</div>
       </div>
+
+      ${isEdit ? `<div class="modal-meta">Added ${formatDate(link.createdAt)}${link.updatedAt !== link.createdAt ? ` · Edited ${formatDate(link.updatedAt)}` : ''}</div>` : ''}
 
       <div class="form-group">
         <label for="field-title">Title</label>
@@ -825,4 +827,24 @@ function esc(str) {
   const d = document.createElement('div');
   d.textContent = str || '';
   return d.innerHTML;
+}
+
+function formatDate(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const diffMs = now - d;
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 0) {
+    return 'today';
+  } else if (diffDays === 1) {
+    return 'yesterday';
+  } else if (diffDays < 7) {
+    return `${diffDays}d ago`;
+  } else if (d.getFullYear() === now.getFullYear()) {
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  } else {
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
 }

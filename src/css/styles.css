@@ -496,6 +496,12 @@ input, textarea { font-family: inherit; }
   font-weight: 600;
   flex: 1;
 }
+.modal-meta {
+  font-size: 12px;
+  color: var(--color-text-dim);
+  margin-bottom: 20px;
+  padding-left: 48px;
+}
 
 .form-group {
   margin-bottom: 18px;
