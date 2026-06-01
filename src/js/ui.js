@@ -7,7 +7,7 @@ import * as search from './search.js';
 const AVATAR_COLORS = ['#e06c75', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2'];
 
 function avatarColor(title) {
-  return AVATAR_COLORS[title.toLowerCase().charCodeAt(0) % AVATAR_COLORS.length];
+  return AVATAR_COLORS[(title || '?').toLowerCase().charCodeAt(0) % AVATAR_COLORS.length];
 }
 
 // ---- State ----
@@ -19,7 +19,7 @@ let faviconBlob = null;       // pending favicon for add/edit modal
 let faviconRemoved = false;
 
 // ---- DOM refs (set during render) ----
-let inputEl, dropdownEl, recentEl, emptyEl, fabEl, clearEl;
+let inputEl, dropdownEl, recentEl, fabEl, clearEl;
 
 // ---- Favicon Processing ----
 
@@ -65,15 +65,13 @@ function letterAvatarHTML(title, size = 32) {
   const letter = (title || '?').charAt(0).toUpperCase();
   const bg = avatarColor(title || '');
   const fontSize = Math.round(size * 0.47);
-  const cls = size <= 28 ? 'letter-avatar' : 'letter-avatar';
-  return `<div class="${cls}" style="width:${size}px;height:${size}px;background:${bg};font-size:${fontSize}px">${letter}</div>`;
+  return `<div class="letter-avatar" style="width:${size}px;height:${size}px;background:${bg};font-size:${fontSize}px">${letter}</div>`;
 }
 
 function faviconHTML(link, size = 32) {
   const url = db.getFaviconURL(link);
   if (url) {
-    const html = `<img class="favicon" src="${url}" width="${size}" height="${size}" alt="" data-favicon-url="${url}">`;
-    return html;
+    return `<img class="favicon" src="${url}" width="${size}" height="${size}" alt="" data-favicon-url="${url}">`;
   }
   return letterAvatarHTML(link.title, size);
 }
@@ -83,13 +81,12 @@ function faviconHTML(link, size = 32) {
 export function renderApp(root) {
   root.innerHTML = '';
 
-  // Empty state
-  emptyEl = document.createElement('div');
-  emptyEl.className = 'empty-state';
-  emptyEl.innerHTML = `
-    <div class="empty-icon">🔗</div>
-    <h2>Quick Links</h2>
-    <p>No links yet. Tap + to add one.</p>
+  // Page header (always visible)
+  const header = document.createElement('div');
+  header.className = 'page-header';
+  header.innerHTML = `
+    <svg class="header-icon"><use href="#icon-link"/></svg>
+    <h1>Quick Links <span class="version">v1.0</span></h1>
   `;
 
   // Search container
@@ -117,7 +114,7 @@ export function renderApp(root) {
   fabEl.setAttribute('aria-label', 'Add link');
   fabEl.innerHTML = '<svg><use href="#icon-plus"/></svg>';
 
-  root.appendChild(emptyEl);
+  root.appendChild(header);
   root.appendChild(searchContainer);
   root.appendChild(recentEl);
   document.body.appendChild(fabEl);
@@ -222,9 +219,14 @@ function renderResults() {
           ${link.description ? `<div class="desc">${esc(link.description)}</div>` : ''}
           <div class="url-hint">${esc(domain)}</div>
         </div>
-        <button class="edit-btn" data-edit-id="${link.id}" aria-label="Edit">
-          <svg><use href="#icon-edit"/></svg>
-        </button>
+        <div class="actions">
+          <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
+            <svg><use href="#icon-edit"/></svg>
+          </button>
+          <button class="action-btn" data-delete-id="${link.id}" aria-label="Delete" title="Delete">
+            <svg><use href="#icon-trash"/></svg>
+          </button>
+        </div>
       </div>
     `;
   }).join('');
@@ -233,19 +235,33 @@ function renderResults() {
   dropdownEl.classList.remove('hidden');
   dropdownOpen = true;
 
-  // Click handlers
-  dropdownEl.querySelectorAll('.result-item').forEach(el => {
-    el.addEventListener('click', (e) => {
-      // If they clicked the edit button, open modal instead
-      if (e.target.closest('.edit-btn')) {
-        const editId = e.target.closest('.edit-btn').dataset.editId;
-        openModal(editId);
-        return;
-      }
-      const idx = parseInt(el.dataset.index, 10);
+  // Click handlers — use event delegation
+  dropdownEl.addEventListener('click', onResultClick);
+}
+
+function onResultClick(e) {
+  // Edit button
+  const editBtn = e.target.closest('[data-edit-id]');
+  if (editBtn) {
+    e.stopPropagation();
+    openModal(editBtn.dataset.editId);
+    return;
+  }
+  // Delete button
+  const deleteBtn = e.target.closest('[data-delete-id]');
+  if (deleteBtn) {
+    e.stopPropagation();
+    confirmDelete(deleteBtn.dataset.deleteId);
+    return;
+  }
+  // Result item
+  const item = e.target.closest('.result-item');
+  if (item) {
+    const idx = parseInt(item.dataset.index, 10);
+    if (!isNaN(idx) && results[idx]) {
       openLink(results[idx].link);
-    });
-  });
+    }
+  }
 }
 
 function updateSelected() {
@@ -259,10 +275,26 @@ function updateSelected() {
 function closeDropdown() {
   dropdownOpen = false;
   dropdownEl.classList.add('hidden');
+  // Remove event listener to avoid duplicates
+  dropdownEl.removeEventListener('click', onResultClick);
   // Revoke any object URLs for favicons
   dropdownEl.querySelectorAll('[data-favicon-url]').forEach(img => {
     URL.revokeObjectURL(img.dataset.faviconUrl);
   });
+}
+
+// ---- Confirm Delete ----
+
+async function confirmDelete(linkId) {
+  const link = await db.getLink(linkId);
+  if (!link) return;
+  if (!confirm(`Delete "${link.title}"?`)) return;
+  await db.deleteLink(linkId);
+  await search.invalidateCache();
+  await renderRecentLinks();
+  closeDropdown();
+  inputEl.value = '';
+  clearEl.classList.remove('visible');
 }
 
 // ---- Open Link ----
@@ -272,7 +304,7 @@ async function openLink(link) {
   inputEl.value = '';
   clearEl.classList.remove('visible');
   await db.recordVisit(link.id);
-  search.invalidateCache(); // refresh visit data
+  search.invalidateCache();
   renderRecentLinks();
   window.open(link.url, '_blank', 'noopener');
 }
@@ -282,11 +314,6 @@ async function openLink(link) {
 export async function renderRecentLinks() {
   const visits = await db.getRecentVisits(10);
   const links = search.getCache();
-
-  // Toggle empty state
-  if (emptyEl) {
-    emptyEl.classList.toggle('hidden', links.length > 0);
-  }
 
   if (visits.length === 0) {
     recentEl.innerHTML = '';
@@ -303,12 +330,31 @@ export async function renderRecentLinks() {
           <div class="title">${esc(link.title)}</div>
           <div class="url-hint">${esc(domain)}</div>
         </div>
+        <div class="actions">
+          <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
+            <svg><use href="#icon-edit"/></svg>
+          </button>
+          <button class="action-btn" data-delete-id="${link.id}" aria-label="Delete" title="Delete">
+            <svg><use href="#icon-trash"/></svg>
+          </button>
+        </div>
       </div>
     `;
   }
   recentEl.innerHTML = html;
 
   recentEl.querySelectorAll('.recent-item').forEach(el => {
+    // Edit
+    el.querySelector('[data-edit-id]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openModal(el.dataset.linkId);
+    });
+    // Delete
+    el.querySelector('[data-delete-id]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      confirmDelete(el.dataset.linkId);
+    });
+    // Open
     el.addEventListener('click', () => {
       const id = el.dataset.linkId;
       const link = links.find(l => l.id === id);
@@ -380,7 +426,7 @@ async function openModal(linkId) {
       </div>
 
       <div class="modal-footer">
-        ${isEdit ? '<button class="btn-delete" id="btn-delete"><svg style="width:14px;height:14px;vertical-align:-2px;margin-right:4px"><use href="#icon-trash"/></svg>Delete</button>' : '<span></span>'}
+        ${isEdit ? `<button class="btn-delete" id="btn-delete"><svg><use href="#icon-trash"/></svg> Delete</button>` : '<span></span>'}
         <button class="btn-save" id="btn-save">Save</button>
       </div>
     </div>
@@ -495,7 +541,7 @@ async function openModal(linkId) {
     }
   });
 
-  // Delete
+  // Delete (from modal)
   if (deleteBtn) {
     deleteBtn.addEventListener('click', async () => {
       if (!confirm(`Delete "${link.title}"?`)) return;
