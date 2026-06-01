@@ -200,6 +200,21 @@ export async function getRecentVisits(limit = 10) {
   });
 }
 
+export async function getVisitStats() {
+  const visits = await getAllVisits();
+  const stats = new Map();
+  for (const v of visits) {
+    const existing = stats.get(v.linkId);
+    if (!existing) {
+      stats.set(v.linkId, { count: 1, lastVisited: v.visitedAt });
+    } else {
+      existing.count++;
+      if (v.visitedAt > existing.lastVisited) existing.lastVisited = v.visitedAt;
+    }
+  }
+  return stats;
+}
+
 export async function getVisitCount(linkId) {
   const db = await openDB();
   const tx = db.transaction('visits', 'readonly');

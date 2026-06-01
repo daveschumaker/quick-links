@@ -405,6 +405,37 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 .recent-item:hover .star-btn,
 .recent-item .star-btn.favorited { opacity: 1; }
 
+/* ---- Sort Bar (All Links view) ---- */
+.sort-bar {
+  display: flex;
+  gap: 4px;
+  padding: 0 6px 10px;
+  flex-wrap: wrap;
+}
+.sort-btn {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 5px;
+  color: var(--text-dim);
+  background: #0a160f;
+  border: 1px solid var(--border);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+  cursor: pointer;
+}
+.sort-btn:hover {
+  color: var(--green);
+  border-color: var(--green-dim);
+}
+.sort-btn.active {
+  color: var(--green-soft);
+  border-color: var(--green-dim);
+  background: rgba(67, 240, 138, 0.08);
+  text-shadow: var(--bloom);
+}
+
 /* Visit count badge */
 .visit-count {
   color: var(--green-dim);

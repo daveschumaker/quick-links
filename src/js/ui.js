@@ -14,6 +14,9 @@ function avatarColor(title) {
 let results = [];
 let selectedIndex = 0;
 let searchActive = false;
+let allLinksActive = false;
+let allLinksSort = 'createdAt'; // createdAt | lastVisited | visitCount | title
+let allLinksDir = 'desc';   // desc | asc
 let currentEditId = null;
 let faviconRemoved = false;
 let cropState = null;
@@ -280,6 +283,8 @@ export function renderApp(root) {
   footer.className = 'app-footer';
   footer.innerHTML = `
     <div class="footer-inner">
+      <button class="footer-link" id="btn-all">all</button>
+      <span class="footer-sep">//</span>
       <button class="footer-link" id="btn-about">about</button>
       <span class="footer-sep">//</span>
       <span class="footer-note">local-first &middot; stored privately in your browser</span>
@@ -304,7 +309,19 @@ export function renderApp(root) {
   header.querySelector('#btn-import').addEventListener('click', () => importFile.click());
   importFile.addEventListener('change', (e) => onImport(e));
 
-  // About
+  // All Links & About
+  footer.querySelector('#btn-all').addEventListener('click', () => {
+    if (allLinksActive) {
+      exitAllLinks();
+    } else {
+      inputEl.value = '';
+      inputEl.dispatchEvent(new Event('input'));
+      clearEl.classList.remove('visible');
+      searchActive = false;
+      allLinksActive = true;
+      renderAllLinks();
+    }
+  });
   footer.querySelector('#btn-about').addEventListener('click', openAboutModal);
 
   // Focus on desktop
@@ -326,6 +343,7 @@ function onSearchInput() {
     exitSearch();
     return;
   }
+  allLinksActive = false;
   debouncedSearch(val);
 }
 
@@ -346,8 +364,14 @@ function performSearch(query) {
 function exitSearch() {
   if (!searchActive) return;
   searchActive = false;
+  allLinksActive = false;
   results = [];
   selectedIndex = 0;
+  renderPanels();
+}
+
+function exitAllLinks() {
+  allLinksActive = false;
   renderPanels();
 }
 
@@ -534,6 +558,7 @@ async function openLink(link) {
 
 export async function renderPanels() {
   if (searchActive) return; // Don't overwrite search results
+  if (allLinksActive) { renderAllLinks(); return; } // Re-render all-links view
 
   const links = search.getCache();
   const [favorites, visits, mostVisited] = await Promise.all([
@@ -576,6 +601,108 @@ export async function renderPanels() {
   }
 
   panelEl.innerHTML = html;
+  attachPanelEvents(panelEl, links);
+}
+
+// ---- All Links View ----
+
+async function renderAllLinks() {
+  const links = search.getCache();
+  if (links.length === 0) {
+    panelEl.innerHTML = '';
+    return;
+  }
+
+  const stats = await db.getVisitStats();
+
+  // Decorate links with sort data
+  const decorated = links.map(link => ({
+    link,
+    visitCount: stats.get(link.id)?.count || 0,
+    lastVisited: stats.get(link.id)?.lastVisited || 0,
+  }));
+
+  // Sort
+  decorated.sort((a, b) => {
+    let cmp = 0;
+    switch (allLinksSort) {
+      case 'createdAt':
+        cmp = a.link.createdAt - b.link.createdAt;
+        break;
+      case 'lastVisited':
+        cmp = a.lastVisited - b.lastVisited;
+        break;
+      case 'visitCount':
+        cmp = a.visitCount - b.visitCount;
+        break;
+      case 'title':
+        cmp = a.link.title.localeCompare(b.link.title);
+        break;
+    }
+    return allLinksDir === 'desc' ? -cmp : cmp;
+  });
+
+  const dirIcon = allLinksDir === 'desc' ? '▾' : '▴';
+  const sortButtons = [
+    { key: 'createdAt', label: 'Date Added' },
+    { key: 'lastVisited', label: 'Last Visited' },
+    { key: 'visitCount', label: 'Visits' },
+    { key: 'title', label: 'Title' },
+  ];
+
+  const sortHTML = sortButtons.map(s => {
+    const active = allLinksSort === s.key;
+    return `<button class="sort-btn${active ? ' active' : ''}" data-sort="${s.key}">${active ? dirIcon + ' ' : ''}${s.label}</button>`;
+  }).join('');
+
+  let html = `<div class="recent-heading">All Links</div>`;
+  html += `<div class="sort-bar">${sortButtons.map(s => {
+    const active = allLinksSort === s.key;
+    return `<button class="sort-btn${active ? ' active' : ''}" data-sort="${s.key}">${active ? dirIcon + ' ' : ''}${s.label}</button>`;
+  }).join('')}</div>`;
+
+  for (const { link, visitCount, lastVisited } of decorated) {
+    const domain = extractDomain(link.url);
+    const badge = visitCount > 0 ? ` <span class="visit-count">${visitCount}×</span>` : '';
+    const last = lastVisited > 0 ? ` · Visited ${formatDate(lastVisited)}` : '';
+    html += `
+      <div class="recent-item" data-link-id="${link.id}">
+        <button class="action-btn star-btn${link.favorite ? ' favorited' : ''}" data-panel-star-id="${link.id}" aria-label="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}">
+          <svg class="icon-star"><use href="#icon-star"/></svg>
+        </button>
+        ${faviconHTML(link, 28)}
+        <div class="info">
+          <div class="title">${esc(link.title)}</div>
+          <div class="url-hint">${esc(domain)}${badge}${last}</div>
+        </div>
+        <div class="actions">
+          <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
+            <svg><use href="#icon-edit"/></svg>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  panelEl.innerHTML = html;
+
+  // Sort button events
+  panelEl.querySelectorAll('.sort-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const key = btn.dataset.sort;
+      if (allLinksSort === key) {
+        // Toggle direction
+        allLinksDir = allLinksDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        allLinksSort = key;
+        allLinksDir = 'desc';
+      }
+      renderAllLinks();
+    });
+  });
+
+  // Item events
   attachPanelEvents(panelEl, links);
 }
 
