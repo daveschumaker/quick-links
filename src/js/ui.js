@@ -15,48 +15,26 @@ let results = [];
 let selectedIndex = 0;
 let dropdownOpen = false;
 let currentEditId = null;
-let faviconBlob = null;       // pending favicon for add/edit modal
 let faviconRemoved = false;
+let cropState = null;
+// cropState: { img, scale, offset:{x,y}, dispW, dispH, minOffset:{x,y}, canDrag }
 
 // ---- DOM refs (set during render) ----
 let inputEl, dropdownEl, recentEl, fabEl, clearEl;
 
-// ---- Favicon Processing ----
+// ---- Toast Notifications ----
 
-function processFaviconFile(file) {
-  return new Promise((resolve, reject) => {
-    if (!['image/png', 'image/webp', 'image/jpeg'].includes(file.type)) {
-      reject(new Error('Invalid file type'));
-      return;
-    }
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const size = 128;
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext('2d');
-
-      // Center-crop to fill 128×128
-      const scale = Math.max(size / img.width, size / img.height);
-      const sw = img.width * scale;
-      const sh = img.height * scale;
-      const dx = (size - sw) / 2;
-      const dy = (size - sh) / 2;
-      ctx.drawImage(img, dx, dy, sw, sh);
-
-      canvas.toBlob(blob => {
-        URL.revokeObjectURL(url);
-        resolve(blob);
-      }, 'image/png', 0.9);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('Failed to load image'));
-    };
-    img.src = url;
-  });
+function showToast(message, type = 'success', duration = 2500) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const toast = document.createElement('div');
+  toast.className = `toast ${type}`;
+  toast.textContent = message;
+  document.body.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 0.3s';
+    setTimeout(() => toast.remove(), 300);
+  }, duration);
 }
 
 // ---- Letter Avatar HTML ----
@@ -74,6 +52,150 @@ function faviconHTML(link, size = 32) {
     return `<img class="favicon" src="${url}" width="${size}" height="${size}" alt="" data-favicon-url="${url}">`;
   }
   return letterAvatarHTML(link.title, size);
+}
+
+// ---- Crop System ----
+
+const CROP_SIZE = 128;
+
+function renderCropToBlob(state) {
+  return new Promise((resolve, reject) => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = CROP_SIZE;
+      canvas.height = CROP_SIZE;
+      const ctx = canvas.getContext('2d');
+      const { img, scale, offset } = state;
+      // Map viewport offset to source image coordinates
+      const srcX = Math.max(0, -offset.x / scale);
+      const srcY = Math.max(0, -offset.y / scale);
+      const srcW = CROP_SIZE / scale;
+      const srcH = CROP_SIZE / scale;
+      ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, CROP_SIZE, CROP_SIZE);
+      canvas.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error('Canvas toBlob returned null'));
+      }, 'image/png', 0.9);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+function setupCropPreview(previewEl, file) {
+  return new Promise((resolve, reject) => {
+    if (!['image/png', 'image/webp', 'image/jpeg'].includes(file.type)) {
+      showToast('Invalid file type. Use PNG, WEBP, or JPG.', 'error');
+      reject(new Error('Invalid file type'));
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('Image too large. Max 10 MB.', 'error');
+      reject(new Error('File too large'));
+      return;
+    }
+
+    const img = new Image();
+    const objectURL = URL.createObjectURL(file);
+
+    img.onload = () => {
+      const scale = Math.max(CROP_SIZE / img.naturalWidth, CROP_SIZE / img.naturalHeight);
+      const dispW = img.naturalWidth * scale;
+      const dispH = img.naturalHeight * scale;
+      const ox = (CROP_SIZE - dispW) / 2;
+      const oy = (CROP_SIZE - dispH) / 2;
+      const canDrag = Math.round(dispW) > CROP_SIZE || Math.round(dispH) > CROP_SIZE;
+
+      cropState = {
+        img,
+        objectURL,
+        scale,
+        offset: { x: ox, y: oy },
+        dispW,
+        dispH,
+        minOffset: { x: CROP_SIZE - dispW, y: CROP_SIZE - dispH },
+        canDrag,
+      };
+
+      // Build crop UI
+      previewEl.innerHTML = '';
+      previewEl.classList.add('crop-active');
+      previewEl.classList.remove('has-image');
+
+      const cropImg = document.createElement('img');
+      cropImg.src = objectURL;
+      cropImg.style.width = dispW + 'px';
+      cropImg.style.height = dispH + 'px';
+      cropImg.style.left = ox + 'px';
+      cropImg.style.top = oy + 'px';
+      previewEl.appendChild(cropImg);
+
+      if (canDrag) {
+        const hint = document.createElement('div');
+        hint.className = 'crop-hint';
+        hint.textContent = 'Drag to adjust';
+        previewEl.appendChild(hint);
+        attachCropDrag(previewEl, cropImg, hint);
+      }
+
+      resolve();
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectURL);
+      showToast('Failed to load image file.', 'error');
+      reject(new Error('Failed to load image'));
+    };
+
+    img.src = objectURL;
+  });
+}
+
+function attachCropDrag(container, cropImg, hint) {
+  let dragging = false;
+  let startPointer = { x: 0, y: 0 };
+  let startOffset = { x: 0, y: 0 };
+  let hintHidden = false;
+
+  container.addEventListener('pointerdown', (e) => {
+    if (!cropState) return;
+    e.preventDefault();
+    dragging = true;
+    startPointer = { x: e.clientX, y: e.clientY };
+    startOffset = { x: cropState.offset.x, y: cropState.offset.y };
+    container.setPointerCapture(e.pointerId);
+    container.style.cursor = 'grabbing';
+    if (!hintHidden && hint) {
+      hint.style.opacity = '0';
+      hintHidden = true;
+    }
+  });
+
+  container.addEventListener('pointermove', (e) => {
+    if (!dragging || !cropState) return;
+    e.preventDefault();
+    const dx = e.clientX - startPointer.x;
+    const dy = e.clientY - startPointer.y;
+    cropState.offset.x = Math.max(cropState.minOffset.x, Math.min(0, startOffset.x + dx));
+    cropState.offset.y = Math.max(cropState.minOffset.y, Math.min(0, startOffset.y + dy));
+    cropImg.style.left = cropState.offset.x + 'px';
+    cropImg.style.top = cropState.offset.y + 'px';
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    container.style.cursor = 'grab';
+  };
+  container.addEventListener('pointerup', endDrag);
+  container.addEventListener('pointercancel', endDrag);
+}
+
+function clearCropState() {
+  if (cropState?.objectURL) {
+    URL.revokeObjectURL(cropState.objectURL);
+  }
+  cropState = null;
 }
 
 // ---- Build the main page ----
@@ -300,12 +422,18 @@ async function confirmDelete(linkId) {
   const link = await db.getLink(linkId);
   if (!link) return;
   if (!confirm(`Delete "${link.title}"?`)) return;
-  await db.deleteLink(linkId);
-  await search.invalidateCache();
-  await renderRecentLinks();
-  closeDropdown();
-  inputEl.value = '';
-  clearEl.classList.remove('visible');
+  try {
+    await db.deleteLink(linkId);
+    await search.invalidateCache();
+    await renderRecentLinks();
+    closeDropdown();
+    inputEl.value = '';
+    clearEl.classList.remove('visible');
+    showToast(`Deleted "${link.title}"`);
+  } catch (err) {
+    console.error('Delete failed:', err);
+    showToast('Failed to delete link.', 'error');
+  }
 }
 
 // ---- Open Link ----
@@ -378,8 +506,8 @@ export async function renderRecentLinks() {
 
 async function openModal(linkId) {
   currentEditId = linkId;
-  faviconBlob = null;
   faviconRemoved = false;
+  clearCropState();
 
   const isEdit = !!linkId;
   let link = null;
@@ -390,6 +518,8 @@ async function openModal(linkId) {
 
   // Close dropdown if open
   closeDropdown();
+
+  const hasExistingFavicon = isEdit && link.favicon;
 
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
@@ -423,14 +553,14 @@ async function openModal(linkId) {
       <div class="form-group">
         <label>Favicon</label>
         <div class="favicon-group">
-          <div class="favicon-preview" id="favicon-preview">
-            ${isEdit && link.favicon
+          <div class="favicon-preview${hasExistingFavicon ? ' has-image' : ''}" id="favicon-preview">
+            ${hasExistingFavicon
               ? `<img src="${db.getFaviconURL(link)}" alt="favicon">`
               : '<span class="placeholder-text">No<br>icon</span>'}
           </div>
           <div class="favicon-actions">
             <button class="btn-sm" id="favicon-choose">Choose File</button>
-            ${isEdit && link.favicon ? '<button class="btn-danger-sm" id="favicon-remove">Remove</button>' : ''}
+            <button class="btn-danger-sm${hasExistingFavicon ? '' : ' hidden'}" id="favicon-remove">Remove</button>
             <input type="file" id="favicon-file" accept="image/png,image/webp,image/jpeg" class="hidden">
           </div>
         </div>
@@ -462,13 +592,19 @@ async function openModal(linkId) {
   // Focus title
   titleInput.focus();
 
+  // Clear error borders on input
+  const clearError = (el) => { el.classList.remove('field-error'); };
+  titleInput.addEventListener('input', () => clearError(titleInput));
+  urlInput.addEventListener('input', () => clearError(urlInput));
+
   // Close
   const closeModal = () => {
     overlay.remove();
     fabEl.classList.remove('hidden');
-    // Revoke any object URL in preview
+    // Clean up object URLs
     const img = previewEl.querySelector('img');
     if (img && img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+    clearCropState();
   };
 
   backBtn.addEventListener('click', closeModal);
@@ -476,49 +612,71 @@ async function openModal(linkId) {
     if (e.target === overlay) closeModal();
   });
 
-  // Favicon choose
+  // ---- Favicon: choose file ----
   chooseBtn.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files[0];
     if (!file) return;
-    try {
-      faviconBlob = await processFaviconFile(file);
-      faviconRemoved = false;
-      const url = URL.createObjectURL(faviconBlob);
-      const old = previewEl.querySelector('img');
-      if (old && old.src.startsWith('blob:')) URL.revokeObjectURL(old.src);
-      previewEl.innerHTML = `<img src="${url}" alt="favicon">`;
-    } catch (err) {
-      console.error('Favicon processing failed:', err);
-    }
     fileInput.value = '';
+
+    // Clean up previous state
+    const oldImg = previewEl.querySelector('img');
+    if (oldImg && oldImg.src.startsWith('blob:')) URL.revokeObjectURL(oldImg.src);
+    clearCropState();
+    faviconRemoved = false;
+
+    try {
+      await setupCropPreview(previewEl, file);
+      // Show remove button
+      removeBtn.classList.remove('hidden');
+    } catch (err) {
+      // setupCropPreview already showed a toast
+    }
   });
 
-  // Favicon remove
-  if (removeBtn) {
-    removeBtn.addEventListener('click', () => {
-      faviconRemoved = true;
-      faviconBlob = null;
-      const old = previewEl.querySelector('img');
-      if (old && old.src.startsWith('blob:')) URL.revokeObjectURL(old.src);
-      previewEl.innerHTML = '<span class="placeholder-text">No<br>icon</span>';
-    });
-  }
+  // ---- Favicon: remove ----
+  removeBtn.addEventListener('click', () => {
+    faviconRemoved = true;
+    clearCropState();
+    const oldImg = previewEl.querySelector('img');
+    if (oldImg && oldImg.src.startsWith('blob:')) URL.revokeObjectURL(oldImg.src);
+    previewEl.innerHTML = '<span class="placeholder-text">No<br>icon</span>';
+    previewEl.classList.remove('crop-active', 'has-image');
+    removeBtn.classList.add('hidden');
+  });
 
-  // Save
+  // ---- Save ----
   saveBtn.addEventListener('click', async () => {
     const title = titleInput.value.trim();
     const url = urlInput.value.trim();
-    if (!title || !url) {
-      if (!title) titleInput.style.borderColor = 'var(--color-danger)';
-      if (!url) urlInput.style.borderColor = 'var(--color-danger)';
-      return;
+
+    // Validate
+    let valid = true;
+    if (!title) {
+      titleInput.classList.add('field-error');
+      valid = false;
     }
+    if (!url) {
+      urlInput.classList.add('field-error');
+      showToast('URL is required.', 'error');
+      valid = false;
+    } else if (!/^https?:\/\/.+/i.test(url)) {
+      urlInput.classList.add('field-error');
+      showToast('URL must start with http:// or https://', 'error');
+      valid = false;
+    }
+    if (!valid) return;
 
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
 
     try {
+      // Render crop to blob if crop is active
+      let faviconBlob = null;
+      if (cropState) {
+        faviconBlob = await renderCropToBlob(cropState);
+      }
+
       if (isEdit) {
         const changes = {
           title,
@@ -526,7 +684,7 @@ async function openModal(linkId) {
           url,
           keywords: kwInput.value,
         };
-        if (faviconBlob) {
+        if (cropState) {
           changes.favicon = faviconBlob;
         } else if (faviconRemoved) {
           changes.favicon = null;
@@ -538,21 +696,23 @@ async function openModal(linkId) {
           description: descInput.value.trim(),
           url,
           keywords: kwInput.value,
-          favicon: faviconBlob || null,
+          favicon: faviconBlob,
         });
       }
 
       await search.invalidateCache();
       await renderRecentLinks();
       closeModal();
+      showToast(isEdit ? 'Link updated!' : 'Link added!');
     } catch (err) {
       console.error('Save failed:', err);
+      showToast('Save failed: ' + err.message, 'error');
       saveBtn.disabled = false;
       saveBtn.textContent = 'Save';
     }
   });
 
-  // Delete (from modal)
+  // ---- Delete (from modal) ----
   if (deleteBtn) {
     deleteBtn.addEventListener('click', async () => {
       if (!confirm(`Delete "${link.title}"?`)) return;
@@ -562,8 +722,10 @@ async function openModal(linkId) {
         await search.invalidateCache();
         await renderRecentLinks();
         closeModal();
+        showToast(`Deleted "${link.title}"`);
       } catch (err) {
         console.error('Delete failed:', err);
+        showToast('Delete failed: ' + err.message, 'error');
         deleteBtn.disabled = false;
       }
     });
@@ -595,9 +757,10 @@ async function onExport() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    showToast(`Exported ${data.links.length} link(s)`);
   } catch (err) {
     console.error('Export failed:', err);
-    alert('Export failed: ' + err.message);
+    showToast('Export failed: ' + err.message, 'error');
   }
 }
 
@@ -617,15 +780,23 @@ async function onImport(e) {
 
   try {
     const text = await file.text();
-    const data = JSON.parse(text);
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error('File is not valid JSON.');
+    }
+    if (!data.version || !Array.isArray(data.links)) {
+      throw new Error('Not a valid Quick Links export file.');
+    }
     await db.importData(data);
     await search.invalidateCache();
     await renderRecentLinks();
     const count = search.getCache().length;
-    alert(`Imported ${count} link(s) successfully.`);
+    showToast(`Imported ${count} link(s)!`);
   } catch (err) {
     console.error('Import failed:', err);
-    alert('Import failed: ' + err.message);
+    showToast('Import failed: ' + err.message, 'error');
   }
   e.target.value = '';
 }
