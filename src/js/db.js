@@ -1,0 +1,224 @@
+// db.js — IndexedDB wrapper for Quick Links
+
+const DB_NAME = 'quicklinks-db';
+const DB_VERSION = 1;
+
+let dbPromise = null;
+
+export function openDB() {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+
+      if (!db.objectStoreNames.contains('links')) {
+        const links = db.createObjectStore('links', { keyPath: 'id' });
+        links.createIndex('title', 'title', { unique: false });
+        links.createIndex('keywords', 'keywords', { unique: false, multiEntry: true });
+      }
+
+      if (!db.objectStoreNames.contains('visits')) {
+        const visits = db.createObjectStore('visits', { keyPath: 'id' });
+        visits.createIndex('linkId', 'linkId', { unique: false });
+        visits.createIndex('visitedAt', 'visitedAt', { unique: false });
+      }
+
+      if (!db.objectStoreNames.contains('settings')) {
+        db.createObjectStore('settings', { keyPath: 'key' });
+      }
+    };
+
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+
+  return dbPromise;
+}
+
+// ---- Helpers ----
+
+function txn(storeName, mode = 'readonly') {
+  return openDB().then(db => {
+    const t = db.transaction(storeName, mode);
+    return t.objectStore(storeName);
+  });
+}
+
+function promisify(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// ---- Normalize keywords ----
+
+export function normalizeKeywords(raw) {
+  if (!raw) return [];
+  const arr = Array.isArray(raw) ? raw : raw.split(',');
+  return [...new Set(
+    arr.map(k => String(k).trim().toLowerCase()).filter(k => k.length > 0)
+  )];
+}
+
+// ---- Link CRUD ----
+
+export async function addLink({ title, description, url, keywords, favicon }) {
+  const store = await txn('links', 'readwrite');
+  const link = {
+    id: crypto.randomUUID(),
+    title: title.trim(),
+    description: (description || '').trim(),
+    url: url.trim(),
+    keywords: normalizeKeywords(keywords),
+    favicon: favicon || null,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  await promisify(store.add(link));
+  return link;
+}
+
+export async function updateLink(id, changes) {
+  const store = await txn('links', 'readwrite');
+  const existing = await promisify(store.get(id));
+  if (!existing) throw new Error(`Link ${id} not found`);
+
+  const updated = {
+    ...existing,
+    ...changes,
+    id: existing.id,        // never overwrite id
+    createdAt: existing.createdAt,
+    updatedAt: Date.now(),
+  };
+  if (changes.keywords !== undefined) {
+    updated.keywords = normalizeKeywords(changes.keywords);
+  }
+  await promisify(store.put(updated));
+  return updated;
+}
+
+export async function deleteLink(id) {
+  const db = await openDB();
+
+  // Delete the link
+  const tx1 = db.transaction('links', 'readwrite');
+  tx1.objectStore('links').delete(id);
+  await new Promise((res, rej) => { tx1.oncomplete = res; tx1.onerror = rej; });
+
+  // Delete associated visits
+  const tx2 = db.transaction('visits', 'readwrite');
+  const visitStore = tx2.objectStore('visits');
+  const index = visitStore.index('linkId');
+  let cursor = await promisify(index.openCursor(IDBKeyRange.only(id)));
+  while (cursor) {
+    cursor.delete();
+    cursor = await promisify(cursor.continue());
+  }
+  await new Promise((res, rej) => { tx2.oncomplete = res; tx2.onerror = rej; });
+}
+
+export async function getLink(id) {
+  const store = await txn('links');
+  return promisify(store.get(id));
+}
+
+export async function getAllLinks() {
+  const store = await txn('links');
+  return promisify(store.getAll());
+}
+
+// ---- Favicon ----
+
+export async function saveFavicon(linkId, blob) {
+  return updateLink(linkId, { favicon: blob });
+}
+
+export async function removeFavicon(linkId) {
+  return updateLink(linkId, { favicon: null });
+}
+
+export function getFaviconURL(link) {
+  if (link && link.favicon instanceof Blob) {
+    return URL.createObjectURL(link.favicon);
+  }
+  return null;
+}
+
+// ---- Visits ----
+
+export async function recordVisit(linkId) {
+  const store = await txn('visits', 'readwrite');
+  const visit = {
+    id: crypto.randomUUID(),
+    linkId,
+    visitedAt: Date.now(),
+  };
+  await promisify(store.add(visit));
+  return visit;
+}
+
+export async function getRecentVisits(limit = 10) {
+  const db = await openDB();
+  const tx = db.transaction(['visits', 'links'], 'readonly');
+  const visitStore = tx.objectStore('visits');
+  const index = visitStore.index('visitedAt');
+
+  const results = [];
+
+  return new Promise((resolve) => {
+    const req = index.openCursor(null, 'prev');
+    req.onsuccess = async () => {
+      const cursor = req.result;
+      if (!cursor || results.length >= limit) {
+        // Resolve with links joined
+        const final = [];
+        for (const v of results) {
+          const link = await new Promise(r => {
+            const g = tx.objectStore('links').get(v.linkId);
+            g.onsuccess = () => r(g.result);
+            g.onerror = () => r(null);
+          });
+          if (link) {
+            // Deduplicate: only keep the most recent visit per link
+            if (!final.find(f => f.link.id === link.id)) {
+              final.push({ link, visitedAt: v.visitedAt });
+            }
+          }
+        }
+        resolve(final);
+        return;
+      }
+      results.push(cursor.value);
+      cursor.continue();
+    };
+    req.onerror = () => resolve([]);
+  });
+}
+
+export async function getVisitCount(linkId) {
+  const db = await openDB();
+  const tx = db.transaction('visits', 'readonly');
+  const index = tx.objectStore('visits').index('linkId');
+  return new Promise((resolve) => {
+    const req = index.count(IDBKeyRange.only(linkId));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(0);
+  });
+}
+
+// ---- Settings ----
+
+export async function getSetting(key, defaultValue = null) {
+  const store = await txn('settings');
+  const result = await promisify(store.get(key));
+  return result ? result.value : defaultValue;
+}
+
+export async function setSetting(key, value) {
+  const store = await txn('settings', 'readwrite');
+  await promisify(store.put({ key, value }));
+}
