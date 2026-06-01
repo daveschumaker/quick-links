@@ -335,7 +335,8 @@ function onSearchFocus() {
 
 function renderResults() {
   if (results.length === 0) {
-    dropdownEl.innerHTML = '<div class="no-results">No links found</div>';
+    const query = inputEl.value.trim();
+    dropdownEl.innerHTML = `<div class="no-results">No links found · <button class="no-results-add" data-add-query="${esc(query)}">Add it?</button></div>`;
     dropdownEl.classList.remove('hidden');
     dropdownOpen = true;
     return;
@@ -370,7 +371,16 @@ function renderResults() {
 
   // Click handlers — use event delegation
   dropdownEl.addEventListener('click', onResultClick);
-}
+
+  // "Add it?" button for no results
+  const addBtn = dropdownEl.querySelector('.no-results-add');
+  if (addBtn) {
+    addBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeDropdown();
+      openModal(null, addBtn.dataset.addQuery);
+    });
+  }
 
 function onResultClick(e) {
   // Edit button
@@ -504,7 +514,7 @@ export async function renderRecentLinks() {
 
 // ---- Add/Edit Modal ----
 
-async function openModal(linkId) {
+async function openModal(linkId, prefillTitle = '') {
   currentEditId = linkId;
   faviconRemoved = false;
   clearCropState();
@@ -532,7 +542,7 @@ async function openModal(linkId) {
 
       <div class="form-group">
         <label for="field-title">Title</label>
-        <input type="text" id="field-title" value="${isEdit ? esc(link.title) : ''}" placeholder="e.g. GitHub">
+        <input type="text" id="field-title" value="${isEdit ? esc(link.title) : esc(prefillTitle)}" placeholder="e.g. GitHub">
       </div>
 
       <div class="form-group">
