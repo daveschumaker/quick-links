@@ -87,6 +87,11 @@ export function renderApp(root) {
   header.innerHTML = `
     <svg class="header-icon"><use href="#icon-link"/></svg>
     <h1>Quick Links <span class="version">v1.0</span></h1>
+    <div class="header-actions">
+      <button class="header-btn" id="btn-import" title="Import links">Import</button>
+      <button class="header-btn" id="btn-export" title="Export links">Export</button>
+      <input type="file" id="import-file" accept=".json" class="hidden">
+    </div>
   `;
 
   // Search container
@@ -132,6 +137,12 @@ export function renderApp(root) {
       closeDropdown();
     }
   });
+
+  // Import / Export
+  const importFile = header.querySelector('#import-file');
+  header.querySelector('#btn-export').addEventListener('click', onExport);
+  header.querySelector('#btn-import').addEventListener('click', () => importFile.click());
+  importFile.addEventListener('change', (e) => onImport(e));
 }
 
 // ---- Search Input Handlers ----
@@ -566,6 +577,57 @@ async function openModal(linkId) {
     }
   };
   document.addEventListener('keydown', onKey);
+}
+
+// ---- Import / Export Handlers ----
+
+async function onExport() {
+  try {
+    const data = await db.exportData();
+    const json = JSON.stringify(data, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const date = new Date().toISOString().slice(0, 10);
+    a.download = `quick-links-export-${date}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error('Export failed:', err);
+    alert('Export failed: ' + err.message);
+  }
+}
+
+async function onImport(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const links = search.getCache();
+  const msg = links.length > 0
+    ? `This will replace all ${links.length} existing link(s) with the imported data. Continue?`
+    : 'Import links from this file?';
+
+  if (!confirm(msg)) {
+    e.target.value = '';
+    return;
+  }
+
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+    await db.importData(data);
+    await search.invalidateCache();
+    await renderRecentLinks();
+    const count = search.getCache().length;
+    alert(`Imported ${count} link(s) successfully.`);
+  } catch (err) {
+    console.error('Import failed:', err);
+    alert('Import failed: ' + err.message);
+  }
+  e.target.value = '';
 }
 
 // ---- Helpers ----

@@ -210,6 +210,106 @@ export async function getVisitCount(linkId) {
   });
 }
 
+// ---- Import / Export ----
+
+function blobToBase64(blob) {
+  return new Promise((resolve) => {
+    if (!blob) { resolve(null); return; }
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function base64ToBlob(dataUrl) {
+  if (!dataUrl) return null;
+  const [meta, data] = dataUrl.split(',');
+  const mime = meta.match(/:(.*?);/)?.[1] || 'image/png';
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+export async function exportData() {
+  const [links, visits] = await Promise.all([getAllLinks(), getAllVisits()]);
+
+  const exportLinks = await Promise.all(links.map(async (link) => ({
+    id: link.id,
+    title: link.title,
+    description: link.description,
+    url: link.url,
+    keywords: link.keywords,
+    faviconBase64: await blobToBase64(link.favicon),
+    createdAt: link.createdAt,
+    updatedAt: link.updatedAt,
+  })));
+
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    links: exportLinks,
+    visits: visits.map(v => ({ linkId: v.linkId, visitedAt: v.visitedAt })),
+  };
+}
+
+export async function importData(data) {
+  if (!data || data.version !== 1) throw new Error('Invalid or unsupported export format');
+
+  const db = await openDB();
+
+  // Clear existing data
+  await clearStore(db, 'links');
+  await clearStore(db, 'visits');
+
+  // Import links
+  const linkStore = db.transaction('links', 'readwrite').objectStore('links');
+  for (const link of data.links) {
+    const record = {
+      id: link.id || crypto.randomUUID(),
+      title: link.title || '',
+      description: link.description || '',
+      url: link.url || '',
+      keywords: normalizeKeywords(link.keywords),
+      favicon: base64ToBlob(link.faviconBase64),
+      createdAt: link.createdAt || Date.now(),
+      updatedAt: link.updatedAt || Date.now(),
+    };
+    linkStore.put(record);
+  }
+  await new Promise((res, rej) => {
+    const tx = linkStore.transaction;
+    tx.oncomplete = res;
+    tx.onerror = rej;
+  });
+
+  // Import visits
+  const visitStore = db.transaction('visits', 'readwrite').objectStore('visits');
+  for (const v of data.visits || []) {
+    visitStore.put({
+      id: crypto.randomUUID(),
+      linkId: v.linkId,
+      visitedAt: v.visitedAt,
+    });
+  }
+  await new Promise((res, rej) => {
+    const tx = visitStore.transaction;
+    tx.oncomplete = res;
+    tx.onerror = rej;
+  });
+}
+
+async function clearStore(db, storeName) {
+  const tx = db.transaction(storeName, 'readwrite');
+  tx.objectStore(storeName).clear();
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = rej; });
+}
+
+async function getAllVisits() {
+  const store = await txn('visits');
+  return promisify(store.getAll());
+}
+
 // ---- Settings ----
 
 export async function getSetting(key, defaultValue = null) {
