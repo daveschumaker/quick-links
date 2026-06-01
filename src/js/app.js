@@ -2,7 +2,7 @@
 
 import * as db from './db.js';
 import * as search from './search.js';
-import { renderApp, renderRecentLinks } from './ui.js';
+import { renderApp, renderPanels } from './ui.js';
 
 async function init() {
   try {
@@ -17,7 +17,7 @@ async function init() {
     renderApp(root);
 
     // Render recent links (and toggle empty state)
-    await renderRecentLinks();
+    await renderPanels();
   } catch (err) {
     console.error('Quick Links init failed:', err);
     document.getElementById('app').innerHTML = `

@@ -75,6 +75,7 @@ export async function addLink({ title, description, url, keywords, favicon }) {
     url: url.trim(),
     keywords: normalizeKeywords(keywords),
     favicon: favicon || null,
+    favorite: false,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -210,6 +211,42 @@ export async function getVisitCount(linkId) {
   });
 }
 
+// ---- Favorites ----
+
+export async function toggleFavorite(linkId) {
+  const store = await txn('links', 'readwrite');
+  const link = await promisify(store.get(linkId));
+  if (!link) throw new Error(`Link ${linkId} not found`);
+  link.favorite = !link.favorite;
+  link.updatedAt = Date.now();
+  await promisify(store.put(link));
+  return link;
+}
+
+// ---- Most Visited ----
+
+export async function getMostVisited(limit = 10) {
+  const [links, visits] = await Promise.all([getAllLinks(), getAllVisits()]);
+
+  // Count visits per link
+  const counts = new Map();
+  for (const v of visits) {
+    counts.set(v.linkId, (counts.get(v.linkId) || 0) + 1);
+  }
+
+  // Build sorted array
+  const result = [];
+  for (const link of links) {
+    const count = counts.get(link.id) || 0;
+    if (count > 0) {
+      result.push({ link, visitCount: count });
+    }
+  }
+
+  result.sort((a, b) => b.visitCount - a.visitCount);
+  return result.slice(0, limit);
+}
+
 // ---- Import / Export ----
 
 function blobToBase64(blob) {
@@ -241,6 +278,7 @@ export async function exportData() {
     url: link.url,
     keywords: link.keywords,
     faviconBase64: await blobToBase64(link.favicon),
+    favorite: link.favorite || false,
     createdAt: link.createdAt,
     updatedAt: link.updatedAt,
   })));
@@ -272,6 +310,7 @@ export async function importData(data) {
       url: link.url || '',
       keywords: normalizeKeywords(link.keywords),
       favicon: base64ToBlob(link.faviconBase64),
+      favorite: link.favorite || false,
       createdAt: link.createdAt || Date.now(),
       updatedAt: link.updatedAt || Date.now(),
     };

@@ -415,6 +415,9 @@ function renderResults() {
     const domain = extractDomain(link.url);
     return `
       <div class="result-item${sel}" data-index="${i}" data-link-id="${link.id}">
+        <button class="action-btn star-btn${link.favorite ? ' favorited' : ''}" data-star-id="${link.id}" aria-label="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}">
+          <svg class="icon-star"><use href="#icon-star"/></svg>
+        </button>
         ${faviconHTML(link)}
         <div class="info">
           <div class="title">${esc(link.title)}</div>
@@ -441,6 +444,13 @@ function renderResults() {
 }
 
 function onResultClick(e) {
+  // Star toggle
+  const starBtn = e.target.closest('[data-star-id]');
+  if (starBtn) {
+    e.stopPropagation();
+    toggleFavorite(starBtn.dataset.starId, starBtn);
+    return;
+  }
   const editBtn = e.target.closest('[data-edit-id]');
   if (editBtn) {
     e.stopPropagation();
@@ -488,7 +498,7 @@ async function confirmDelete(linkId) {
   try {
     await db.deleteLink(linkId);
     await search.invalidateCache();
-    await renderRecentLinks();
+    await renderPanels();
     closeDropdown();
     inputEl.value = '';
     clearEl.classList.remove('visible');
@@ -505,11 +515,28 @@ async function hideFromRecent(linkId) {
   try {
     await db.deleteVisitsForLink(linkId);
     await search.invalidateCache();
-    await renderRecentLinks();
+    await renderPanels();
     showToast('Hidden from recent');
   } catch (err) {
     console.error('Hide failed:', err);
     showToast('Failed to hide from recent.', 'error');
+  }
+}
+
+async function toggleFavorite(linkId, btnEl) {
+  try {
+    await db.toggleFavorite(linkId);
+    await search.invalidateCache();
+    // Toggle the button visual without re-rendering the dropdown
+    const isFav = btnEl.classList.toggle('favorited');
+    btnEl.setAttribute('aria-label', isFav ? 'Remove from favorites' : 'Add to favorites');
+    btnEl.setAttribute('title', isFav ? 'Remove from favorites' : 'Add to favorites');
+    // Update panels below
+    await renderPanels();
+    showToast(isFav ? 'Added to favorites' : 'Removed from favorites');
+  } catch (err) {
+    console.error('Toggle favorite failed:', err);
+    showToast('Failed to update favorite.', 'error');
   }
 }
 
@@ -521,59 +548,118 @@ async function openLink(link) {
   clearEl.classList.remove('visible');
   await db.recordVisit(link.id);
   search.invalidateCache();
-  renderRecentLinks();
+  renderPanels();
   window.open(link.url, '_blank', 'noopener');
 }
 
 // ---- Recent Links ----
 
-export async function renderRecentLinks() {
-  const visits = await db.getRecentVisits(10);
+export async function renderPanels() {
   const links = search.getCache();
+  const [favorites, visits, mostVisited] = await Promise.all([
+    Promise.resolve(links.filter(l => l.favorite)),
+    db.getRecentVisits(10),
+    db.getMostVisited(10),
+  ]);
 
-  if (visits.length === 0) {
+  if (favorites.length === 0 && visits.length === 0 && mostVisited.length === 0) {
     recentEl.innerHTML = '';
     return;
   }
 
-  let html = '<div class="recent-heading">Recently Visited</div>';
-  for (const { link } of visits) {
-    const domain = extractDomain(link.url);
-    html += `
-      <div class="recent-item" data-link-id="${link.id}">
-        ${faviconHTML(link, 28)}
-        <div class="info">
-          <div class="title">${esc(link.title)}</div>
-          <div class="url-hint">${esc(domain)}</div>
-        </div>
-        <div class="actions">
-          <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
-            <svg><use href="#icon-edit"/></svg>
-          </button>
-          <button class="action-btn" data-hide-id="${link.id}" aria-label="Hide from recent" title="Hide from recent">
-            <svg><use href="#icon-hide"/></svg>
-          </button>
-        </div>
-      </div>
-    `;
-  }
-  recentEl.innerHTML = html;
+  let html = '';
 
-  recentEl.querySelectorAll('.recent-item').forEach(el => {
+  // 01 // Favorites
+  if (favorites.length > 0) {
+    html += '<div class="recent-heading">Favorites</div>';
+    for (const link of favorites) {
+      html += buildPanelItem(link);
+    }
+  }
+
+  // 02 // Recently Visited
+  if (visits.length > 0) {
+    html += '<div class="recent-heading">Recently Visited</div>';
+    for (const { link } of visits) {
+      html += buildPanelItem(link, true); // true = show hide button
+    }
+  }
+
+  // 03 // Most Visited
+  if (mostVisited.length > 0) {
+    html += '<div class="recent-heading">Most Visited</div>';
+    for (const { link, visitCount } of mostVisited) {
+      html += buildPanelItem(link, false, visitCount);
+    }
+  }
+
+  recentEl.innerHTML = html;
+  attachPanelEvents(recentEl, links);
+}
+
+function buildPanelItem(link, showHide = false, visitCount = null) {
+  const domain = extractDomain(link.url);
+  const visitBadge = visitCount !== null ? ` <span class="visit-count">${visitCount}×</span>` : '';
+  return `
+    <div class="recent-item" data-link-id="${link.id}">
+      <button class="action-btn star-btn${link.favorite ? ' favorited' : ''}" data-panel-star-id="${link.id}" aria-label="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}">
+        <svg class="icon-star"><use href="#icon-star"/></svg>
+      </button>
+      ${faviconHTML(link, 28)}
+      <div class="info">
+        <div class="title">${esc(link.title)}</div>
+        <div class="url-hint">${esc(domain)}${visitBadge}</div>
+      </div>
+      <div class="actions">
+        <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
+          <svg><use href="#icon-edit"/></svg>
+        </button>
+        ${showHide ? `<button class="action-btn" data-hide-id="${link.id}" aria-label="Hide from recent" title="Hide from recent">
+          <svg><use href="#icon-hide"/></svg>
+        </button>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function attachPanelEvents(container, links) {
+  container.querySelectorAll('.recent-item').forEach(el => {
+    // Star toggle
+    el.querySelector('[data-panel-star-id]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const btn = e.currentTarget;
+      toggleFavoritePanel(btn.dataset.panelStarId, btn);
+    });
+    // Edit
     el.querySelector('[data-edit-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       openModal(el.dataset.linkId);
     });
+    // Hide (only on Recently Visited items)
     el.querySelector('[data-hide-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       hideFromRecent(el.dataset.linkId);
     });
+    // Open
     el.addEventListener('click', () => {
       const id = el.dataset.linkId;
       const link = links.find(l => l.id === id);
       if (link) openLink(link);
     });
   });
+}
+
+async function toggleFavoritePanel(linkId, btnEl) {
+  try {
+    await db.toggleFavorite(linkId);
+    await search.invalidateCache();
+    await renderPanels();
+    const link = search.getCache().find(l => l.id === linkId);
+    showToast(link?.favorite ? 'Added to favorites' : 'Removed from favorites');
+  } catch (err) {
+    console.error('Toggle favorite failed:', err);
+    showToast('Failed to update favorite.', 'error');
+  }
 }
 
 // ---- Add/Edit Modal ----
@@ -746,7 +832,7 @@ async function openModal(linkId, prefillTitle = '') {
       }
 
       await search.invalidateCache();
-      await renderRecentLinks();
+      await renderPanels();
       closeModal();
       showToast(isEdit ? 'Link updated!' : 'Link added!');
     } catch (err) {
@@ -765,7 +851,7 @@ async function openModal(linkId, prefillTitle = '') {
       try {
         await db.deleteLink(currentEditId);
         await search.invalidateCache();
-        await renderRecentLinks();
+        await renderPanels();
         closeModal();
         showToast(`Deleted "${link.title}"`);
       } catch (err) {
@@ -865,7 +951,7 @@ async function onImport(e) {
     }
     await db.importData(data);
     await search.invalidateCache();
-    await renderRecentLinks();
+    await renderPanels();
     const count = search.getCache().length;
     showToast(`Imported ${count} link(s)!`);
   } catch (err) {
