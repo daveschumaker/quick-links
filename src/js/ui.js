@@ -569,6 +569,7 @@ function updateSelected() {
 async function confirmDelete(linkId) {
   const link = await db.getLink(linkId);
   if (!link) return;
+  if (!confirm(`Delete "${link.title}"?`)) return;
   const visits = await db.getVisitsForLink(linkId);
   try {
     await db.deleteLink(linkId);
@@ -578,9 +579,7 @@ async function confirmDelete(linkId) {
     exitSearch();
     showUndoToast(`Deleted "${link.title}"`, async () => {
       try {
-        // Re-add the link
         const restored = await db.addLinkDirect(link);
-        // Re-add visits
         for (const v of visits) {
           await db.recordVisit(linkId, v.queryParam);
         }
