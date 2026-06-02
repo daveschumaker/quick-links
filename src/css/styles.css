@@ -390,7 +390,8 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   flex-shrink: 0;
 }
 .star-btn svg { width: 14px; height: 14px; }
-.star-btn:hover {\n  background: rgba(67, 240, 138, 0.12);
+.star-btn:hover {
+  background: rgba(67, 240, 138, 0.12);
   color: var(--green-soft);
 }
 .star-btn.favorited {

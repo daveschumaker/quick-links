@@ -634,6 +634,7 @@ export async function renderPanels() {
     html += '<div class="recent-heading">Most Visited</div>';
     for (const { link, visitCount, queryParam } of mostVisited) {
       html += buildPanelItem(link, false, visitCount, queryParam);
+    }
   }
 
   panelEl.innerHTML = html;
