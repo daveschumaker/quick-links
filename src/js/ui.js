@@ -998,6 +998,14 @@ async function openModal(linkId, prefillTitle = '') {
     }
     if (!valid) return;
 
+    // Check for duplicate URL (skip self when editing)
+    const existing = search.getCache().find(l => l.url === url && (!isEdit || l.id !== currentEditId));
+    if (existing) {
+      urlInput.classList.add('field-error');
+      showToast(`Duplicate URL — already saved as "${existing.title}"`, 'error');
+      return;
+    }
+
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
 
