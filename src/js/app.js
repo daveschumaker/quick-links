@@ -9,6 +9,10 @@ async function init() {
     // Open IndexedDB
     await db.openDB();
 
+    // Apply scan setting before render
+    const scanEnabled = await db.getSetting('scanEnabled', true);
+    if (!scanEnabled) document.body.classList.add('no-scan');
+
     // Load search cache
     await search.loadCache();
 

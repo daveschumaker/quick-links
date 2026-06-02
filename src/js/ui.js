@@ -1129,9 +1129,10 @@ async function openModal(linkId, prefillTitle = '') {
 // ---- Settings Modal ----
 
 async function openSettingsModal() {
-  const [limitRecent, limitMostVisited] = await Promise.all([
+  const [limitRecent, limitMostVisited, scanEnabled] = await Promise.all([
     db.getSetting('limitRecent', 10),
     db.getSetting('limitMostVisited', 10),
+    db.getSetting('scanEnabled', true),
   ]);
 
   const overlay = document.createElement('div');
@@ -1144,13 +1145,28 @@ async function openSettingsModal() {
       </div>
 
       <div class="form-group">
-        <label for="field-limit-recent">Recent Visits &mdash; items shown</label>
-        <input type="number" id="field-limit-recent" value="${limitRecent}" min="1" max="50" placeholder="10">
+        <label>Recent Visits &mdash; items shown</label>
+        <div class="stepper">
+          <button class="stepper-btn" data-target="field-limit-recent" data-dir="-1" aria-label="Decrease"><svg><use href="#icon-minus"/></svg></button>
+          <input type="number" id="field-limit-recent" value="${limitRecent}" min="1" max="50" readonly>
+          <button class="stepper-btn" data-target="field-limit-recent" data-dir="1" aria-label="Increase"><svg><use href="#icon-plus"/></svg></button>
+        </div>
       </div>
 
       <div class="form-group">
-        <label for="field-limit-most-visited">Most Visited &mdash; items shown</label>
-        <input type="number" id="field-limit-most-visited" value="${limitMostVisited}" min="1" max="50" placeholder="10">
+        <label>Most Visited &mdash; items shown</label>
+        <div class="stepper">
+          <button class="stepper-btn" data-target="field-limit-most-visited" data-dir="-1" aria-label="Decrease"><svg><use href="#icon-minus"/></svg></button>
+          <input type="number" id="field-limit-most-visited" value="${limitMostVisited}" min="1" max="50" readonly>
+          <button class="stepper-btn" data-target="field-limit-most-visited" data-dir="1" aria-label="Increase"><svg><use href="#icon-plus"/></svg></button>
+        </div>
+      </div>
+
+      <div class="form-group form-row">
+        <label class="toggle-label">
+          <input type="checkbox" id="field-scan"${scanEnabled ? ' checked' : ''}>
+          <span>Scan beam animation</span>
+        </label>
       </div>
 
       <div class="modal-footer">
@@ -1167,13 +1183,22 @@ async function openSettingsModal() {
   overlay.querySelector('.modal-back').addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
+  // Stepper button logic
+  overlay.querySelectorAll('.stepper-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const input = overlay.querySelector('#' + btn.dataset.target);
+      const dir = parseInt(btn.dataset.dir, 10);
+      const step = parseInt(input.value, 10) + dir;
+      const clamped = Math.max(1, Math.min(50, step));
+      input.value = clamped;
+      input.classList.remove('field-error');
+    });
+  });
+
   const saveBtn = overlay.querySelector('#settings-save');
   const recentInput = overlay.querySelector('#field-limit-recent');
   const mostInput = overlay.querySelector('#field-limit-most-visited');
-
-  const clearError = (el) => el.classList.remove('field-error');
-  recentInput.addEventListener('input', () => clearError(recentInput));
-  mostInput.addEventListener('input', () => clearError(mostInput));
+  const scanInput = overlay.querySelector('#field-scan');
 
   saveBtn.addEventListener('click', async () => {
     const recent = parseInt(recentInput.value, 10);
@@ -1185,6 +1210,8 @@ async function openSettingsModal() {
 
     await db.setSetting('limitRecent', recent);
     await db.setSetting('limitMostVisited', most);
+    await db.setSetting('scanEnabled', scanInput.checked);
+    document.body.classList.toggle('no-scan', !scanInput.checked);
     await renderPanels();
     close();
     showToast('Settings saved');
