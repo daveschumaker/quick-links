@@ -11,6 +11,9 @@ export function openDB() {
   dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
 
+    req.onblocked = () => {
+      reject(new Error('Database is open in another tab. Close other Quick Links tabs and reload.'));
+    };
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
 
