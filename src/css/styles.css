@@ -342,7 +342,7 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   color: var(--avatar-accent, var(--green));
   text-shadow: var(--bloom);
   background: linear-gradient(180deg, #0a160f, #07110b);
-  border: 1px solid color-mix(in srgb, var(--avatar-accent, var(--green)) 35%, transparent);
+  border: 1px solid rgba(67, 240, 138, 0.25);
   box-shadow: inset 0 0 12px -6px var(--avatar-accent, var(--green));
 }
 
