@@ -1,0 +1,16 @@
+{
+  "name": "quick-links",
+  "version": "1.0.0",
+  "description": "A client-side bookmark launcher with typeahead search. No server, no build tools — just open `index.html`.",
+  "type": "commonjs",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.5",
+    "vitest": "^4.1.8"
+  }
+}
