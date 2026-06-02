@@ -312,6 +312,8 @@ export function renderApp(root) {
     <div class="footer-inner">
       <button class="footer-link" id="btn-all">all</button>
       <span class="footer-sep">//</span>
+      <button class="footer-link" id="btn-settings">settings</button>
+      <span class="footer-sep">//</span>
       <button class="footer-link" id="btn-about">about</button>
       <span class="footer-sep">//</span>
       <span class="footer-note">local-first &middot; stored privately in your browser</span>
@@ -353,6 +355,7 @@ export function renderApp(root) {
       renderAllLinks();
     }
   });
+  footer.querySelector('#btn-settings').addEventListener('click', openSettingsModal);
   footer.querySelector('#btn-about').addEventListener('click', openAboutModal);
   footer.querySelector('#btn-export-warn').addEventListener('click', onExport);
 
@@ -649,10 +652,14 @@ export async function renderPanels() {
 
   const links = search.getCache();
   updateExportWarning();
+  const [limitRecent, limitMostVisited] = await Promise.all([
+    db.getSetting('limitRecent', 10),
+    db.getSetting('limitMostVisited', 10),
+  ]);
   const [pinned, visits, mostVisited] = await Promise.all([
     db.getPinnedQueries(),
-    db.getRecentVisits(10),
-    db.getMostVisited(10),
+    db.getRecentVisits(limitRecent),
+    db.getMostVisited(limitMostVisited),
   ]);
 
   // Revoke any previous favicon URLs
@@ -1115,6 +1122,76 @@ async function openModal(linkId, prefillTitle = '') {
 
   const onKey = (e) => {
     if (e.key === 'Escape') { closeModal(); document.removeEventListener('keydown', onKey); }
+  };
+  document.addEventListener('keydown', onKey);
+}
+
+// ---- Settings Modal ----
+
+async function openSettingsModal() {
+  const [limitRecent, limitMostVisited] = await Promise.all([
+    db.getSetting('limitRecent', 10),
+    db.getSetting('limitMostVisited', 10),
+  ]);
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal">
+      <div class="modal-header">
+        <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
+        <div class="modal-title">Settings</div>
+      </div>
+
+      <div class="form-group">
+        <label for="field-limit-recent">Recent Visits &mdash; items shown</label>
+        <input type="number" id="field-limit-recent" value="${limitRecent}" min="1" max="50" placeholder="10">
+      </div>
+
+      <div class="form-group">
+        <label for="field-limit-most-visited">Most Visited &mdash; items shown</label>
+        <input type="number" id="field-limit-most-visited" value="${limitMostVisited}" min="1" max="50" placeholder="10">
+      </div>
+
+      <div class="modal-footer">
+        <span></span>
+        <button class="btn-save" id="settings-save">Save</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  fabEl.classList.add('hidden');
+
+  const close = () => { overlay.remove(); fabEl.classList.remove('hidden'); };
+  overlay.querySelector('.modal-back').addEventListener('click', close);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+
+  const saveBtn = overlay.querySelector('#settings-save');
+  const recentInput = overlay.querySelector('#field-limit-recent');
+  const mostInput = overlay.querySelector('#field-limit-most-visited');
+
+  const clearError = (el) => el.classList.remove('field-error');
+  recentInput.addEventListener('input', () => clearError(recentInput));
+  mostInput.addEventListener('input', () => clearError(mostInput));
+
+  saveBtn.addEventListener('click', async () => {
+    const recent = parseInt(recentInput.value, 10);
+    const most = parseInt(mostInput.value, 10);
+    let valid = true;
+    if (!recent || recent < 1 || recent > 50) { recentInput.classList.add('field-error'); valid = false; }
+    if (!most || most < 1 || most > 50) { mostInput.classList.add('field-error'); valid = false; }
+    if (!valid) return;
+
+    await db.setSetting('limitRecent', recent);
+    await db.setSetting('limitMostVisited', most);
+    await renderPanels();
+    close();
+    showToast('Settings saved');
+  });
+
+  const onKey = (e) => {
+    if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); }
   };
   document.addEventListener('keydown', onKey);
 }
