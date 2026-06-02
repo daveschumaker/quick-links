@@ -1098,6 +1098,38 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   text-overflow: ellipsis;
 }
 
+/* ---- Export Backup Warning ---- */
+.export-warning {
+  max-width: var(--max-width);
+  margin: 0 auto;
+  padding: 6px 18px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.export-warning-icon {
+  width: 14px;
+  height: 14px;
+  color: #e5c07b;
+  flex-shrink: 0;
+}
+.export-warning-btn {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--green);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  padding: 0;
+}
+.export-warning-btn:hover { color: var(--green-soft); }
+
 /* ---- About Modal ---- */
 .about-body { padding: 6px 2px 2px; }
 .about-body p {

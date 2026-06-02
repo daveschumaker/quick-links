@@ -289,6 +289,10 @@ export function renderApp(root) {
       <span class="footer-sep">//</span>
       <span class="footer-note">local-first &middot; stored privately in your browser</span>
     </div>
+    <div class="export-warning" id="export-warning" style="display:none">
+      <svg class="export-warning-icon"><use href="#icon-hide"/></svg>
+      <span>It's been a while since your last backup &mdash; <button class="export-warning-btn" id="btn-export-warn">export now</button></span>
+    </div>
   `;
 
   root.appendChild(header);
@@ -323,6 +327,7 @@ export function renderApp(root) {
     }
   });
   footer.querySelector('#btn-about').addEventListener('click', openAboutModal);
+  footer.querySelector('#btn-export-warn').addEventListener('click', onExport);
 
   // Focus on desktop
   const isMobile = window.matchMedia('(hover: none)').matches;
@@ -591,6 +596,7 @@ export async function renderPanels() {
   if (allLinksActive) { renderAllLinks(); return; } // Re-render all-links view
 
   const links = search.getCache();
+  updateExportWarning();
   const [pinned, visits, mostVisited] = await Promise.all([
     db.getPinnedQueries(),
     db.getRecentVisits(10),
@@ -1113,7 +1119,9 @@ async function onExport() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    await db.setSetting('lastExported', Date.now());
     showToast(`Exported ${data.links.length} link(s)`);
+    updateExportWarning();
   } catch (err) {
     console.error('Export failed:', err);
     showToast('Export failed: ' + err.message, 'error');
@@ -1152,6 +1160,23 @@ async function onImport(e) {
     showToast('Import failed: ' + err.message, 'error');
   }
   e.target.value = '';
+}
+
+// ---- Export Backup Warning ----
+
+const EXPORT_WARN_DAYS = 7;
+
+export async function updateExportWarning() {
+  const el = document.getElementById('export-warning');
+  if (!el) return;
+  const links = search.getCache();
+  if (links.length === 0) { el.style.display = 'none'; return; }
+  const lastExported = await db.getSetting('lastExported', null);
+  if (lastExported === null || (Date.now() - lastExported) > EXPORT_WARN_DAYS * 86400000) {
+    el.style.display = '';
+  } else {
+    el.style.display = 'none';
+  }
 }
 
 // ---- Helpers ----
