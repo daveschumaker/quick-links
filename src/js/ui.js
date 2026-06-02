@@ -775,20 +775,17 @@ async function renderAllLinks() {
   }).join('');
 
   let html = `<div class="recent-heading">All Links</div>`;
-  html += `<div class="sort-bar sort-bar-with-actions">${sortButtons.map(s => {
+  html += `<div class="sort-bar">${sortButtons.map(s => {
     const active = allLinksSort === s.key;
     return `<button class="sort-btn${active ? ' active' : ''}" data-sort="${s.key}">${active ? dirIcon + ' ' : ''}${s.label}</button>`;
-  }).join('')}<button class="sort-btn select-all-btn" id="btn-select-all" title="Select all"><svg style="width:14px;height:14px"><use href="#icon-square"/></svg></button><button class="sort-btn export-selected-btn hidden" id="btn-export-selected">Export selected</button></div>`;
+  }).join('')}</div>`;
 
   for (const { link, visitCount, lastVisited } of decorated) {
     const domain = extractDomain(link.url);
     const badge = visitCount > 0 ? ` <span class="visit-count">${visitCount}×</span>` : '';
     const last = lastVisited > 0 ? ` · Visited ${formatDate(lastVisited)}` : '';
     html += `
-      <div class="recent-item all-link-row" data-link-id="${link.id}">
-        <button class="action-btn check-btn" data-check-id="${link.id}" aria-label="Select" title="Select">
-          <svg><use href="#icon-square"/></svg>
-        </button>
+      <div class="recent-item" data-link-id="${link.id}">
         <button class="action-btn star-btn${link.favorite ? ' favorited' : ''}" data-panel-star-id="${link.id}" aria-label="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}">
           <svg class="icon-star"><use href="#icon-star"/></svg>
         </button>
@@ -812,7 +809,7 @@ async function renderAllLinks() {
   panelEl.innerHTML = html;
 
   // Sort button events
-  panelEl.querySelectorAll('.sort-btn[data-sort]').forEach(btn => {
+  panelEl.querySelectorAll('.sort-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const key = btn.dataset.sort;
@@ -824,53 +821,6 @@ async function renderAllLinks() {
       }
       renderAllLinks();
     });
-  });
-
-  // Multi-select state
-  const selectedIds = new Set();
-  const exportSelectedBtn = panelEl.querySelector('#btn-export-selected');
-  const selectAllBtn = panelEl.querySelector('#btn-select-all');
-
-  function updateSelectionUI() {
-    const checkBtns = panelEl.querySelectorAll('.check-btn svg use');
-    checkBtns.forEach(u => {
-      const btn = u.closest('.check-btn');
-      const id = btn.dataset.checkId;
-      u.setAttribute('href', selectedIds.has(id) ? '#icon-check-square' : '#icon-square');
-    });
-    exportSelectedBtn.classList.toggle('hidden', selectedIds.size === 0);
-    exportSelectedBtn.textContent = `Export ${selectedIds.size} selected`;
-    // Select all button state
-    const allChecked = decorated.length > 0 && selectedIds.size === decorated.length;
-    selectAllBtn.querySelector('use').setAttribute('href', allChecked ? '#icon-check-square' : '#icon-square');
-  }
-
-  // Individual checkboxes
-  panelEl.querySelectorAll('.check-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const id = btn.dataset.checkId;
-      if (selectedIds.has(id)) selectedIds.delete(id);
-      else selectedIds.add(id);
-      updateSelectionUI();
-    });
-  });
-
-  // Select all toggle
-  selectAllBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (selectedIds.size === decorated.length) {
-      selectedIds.clear();
-    } else {
-      decorated.forEach(({ link }) => selectedIds.add(link.id));
-    }
-    updateSelectionUI();
-  });
-
-  // Export selected
-  exportSelectedBtn.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    await onExportLinks([...selectedIds]);
   });
 
   // Item events
@@ -1341,50 +1291,142 @@ async function shareLink(linkId) {
   }
 }
 
-async function onExportLinks(linkIds) {
-  try {
-    const data = await db.exportLinks(linkIds);
-    const json = JSON.stringify(data, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const date = new Date().toISOString().slice(0, 10);
-    a.download = `quick-links-share-${date}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    showToast(`Exported ${data.links.length} link(s)`);
-  } catch (err) {
-    console.error('Export failed:', err);
-    showToast('Export failed: ' + err.message, 'error');
-  }
-}
-
-// ---- Import / Export Handlers ----
+// ---- Export Modal ----
 
 async function onExport() {
-  try {
-    const data = await db.exportData();
-    const json = JSON.stringify(data, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const date = new Date().toISOString().slice(0, 10);
-    a.download = `quick-links-export-${date}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    await db.setSetting('lastExported', Date.now());
-    showToast(`Exported ${data.links.length} link(s)`);
-    updateExportWarning();
-  } catch (err) {
-    console.error('Export failed:', err);
-    showToast('Export failed: ' + err.message, 'error');
+  const links = search.getCache();
+  if (links.length === 0) {
+    showToast('No links to export.', 'error');
+    return;
   }
+
+  const selectedIds = new Set(links.map(l => l.id)); // all selected by default
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal export-modal">
+      <div class="modal-header">
+        <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
+        <div class="modal-title">Export</div>
+      </div>
+      <div class="export-toolbar">
+        <button class="sort-btn" id="export-toggle-all" title="Toggle all"><svg style="width:14px;height:14px"><use href="#icon-check-square"/></svg> Toggle all</button>
+        <span class="export-count" id="export-count">${links.length} selected</span>
+      </div>
+      <div class="export-list" id="export-list">
+        ${links.map(link => `
+          <div class="export-list-item selected" data-link-id="${link.id}">
+            <button class="action-btn check-btn" data-check-id="${link.id}" aria-label="Select">
+              <svg><use href="#icon-check-square"/></svg>
+            </button>
+            ${faviconHTML(link, 24)}
+            <div class="info">
+              <div class="title">${esc(link.title)}</div>
+              <div class="url-hint">${esc(extractDomain(link.url))}</div>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+      <div class="modal-footer">
+        <span class="export-hint">Selected links won't include visit history</span>
+        <button class="btn-save" id="export-download">Export</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  fabEl.classList.add('hidden');
+
+  const close = () => { overlay.remove(); fabEl.classList.remove('hidden'); };
+  overlay.querySelector('.modal-back').addEventListener('click', close);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+
+  const countEl = overlay.querySelector('#export-count');
+  const toggleAllBtn = overlay.querySelector('#export-toggle-all');
+  const downloadBtn = overlay.querySelector('#export-download');
+
+  function updateCount() {
+    countEl.textContent = `${selectedIds.size} selected`;
+    downloadBtn.disabled = selectedIds.size === 0;
+  }
+
+  // Individual checkbox toggles
+  overlay.querySelectorAll('.export-list-item').forEach(el => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.linkId;
+      if (selectedIds.has(id)) {
+        selectedIds.delete(id);
+        el.classList.remove('selected');
+        el.querySelector('use').setAttribute('href', '#icon-square');
+      } else {
+        selectedIds.add(id);
+        el.classList.add('selected');
+        el.querySelector('use').setAttribute('href', '#icon-check-square');
+      }
+      updateCount();
+    });
+  });
+
+  // Toggle all
+  toggleAllBtn.addEventListener('click', () => {
+    const allSelected = selectedIds.size === links.length;
+    overlay.querySelectorAll('.export-list-item').forEach(el => {
+      const id = el.dataset.linkId;
+      if (allSelected) {
+        selectedIds.delete(id);
+        el.classList.remove('selected');
+        el.querySelector('use').setAttribute('href', '#icon-square');
+      } else {
+        selectedIds.add(id);
+        el.classList.add('selected');
+        el.querySelector('use').setAttribute('href', '#icon-check-square');
+      }
+    });
+    updateCount();
+  });
+
+  // Download
+  downloadBtn.addEventListener('click', async () => {
+    try {
+      const ids = [...selectedIds];
+      const isFullExport = ids.length === links.length;
+      let data;
+      if (isFullExport) {
+        data = await db.exportData();
+      } else {
+        data = await db.exportLinks(ids);
+      }
+      const json = JSON.stringify(data, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const date = new Date().toISOString().slice(0, 10);
+      a.download = isFullExport
+        ? `quick-links-export-${date}.json`
+        : `quick-links-share-${date}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      if (isFullExport) {
+        await db.setSetting('lastExported', Date.now());
+        updateExportWarning();
+      }
+      close();
+      showToast(`Exported ${data.links.length} link(s)`);
+    } catch (err) {
+      console.error('Export failed:', err);
+      showToast('Export failed: ' + err.message, 'error');
+    }
+  });
+
+  const onKey = (e) => {
+    if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); }
+  };
+  document.addEventListener('keydown', onKey);
 }
 
 async function onImport(e) {
