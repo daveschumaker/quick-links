@@ -882,7 +882,13 @@ function attachPanelEvents(container, links) {
       const id = el.dataset.linkId;
       const link = links.find(l => l.id === id);
       if (link) {
-        if (link.searchParam && queryParam) {
+        if (link.searchParam && !queryParam) {
+          // Needs a search term — focus input with keyword pre-filled
+          inputEl.value = (link.keywords[0] || link.title.split(' ')[0].toLowerCase()) + ' ';
+          inputEl.dispatchEvent(new Event('input'));
+          clearEl.classList.add('visible');
+          inputEl.focus();
+        } else if (link.searchParam && queryParam) {
           openLink(link, queryParam);
         } else {
           openLink(link);
