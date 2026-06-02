@@ -274,7 +274,7 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 
 .result-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 13px;
   padding: 12px 8px;
   cursor: pointer;
@@ -593,7 +593,7 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 
 .recent-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 10px 8px;
   border-radius: var(--radius-sm);

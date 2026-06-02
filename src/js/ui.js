@@ -376,12 +376,17 @@ function exitAllLinks() {
 }
 
 function onSearchKeydown(e) {
+  if (e.key === 'Escape') {
+    inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
+    clearEl.classList.remove('visible');
+    inputEl.blur();
+    exitSearch();
+    allLinksActive = false;
+    renderPanels();
+    return;
+  }
+
   if (!searchActive || results.length === 0) {
-    if (e.key === 'Escape') {
-      inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
-      clearEl.classList.remove('visible');
-      exitSearch();
-    }
     return;
   }
 
@@ -401,19 +406,13 @@ function onSearchKeydown(e) {
       {
         const { link, queryParam } = results[selectedIndex];
         if (link.searchParam && !queryParam) {
-          // Needs a query parameter — flash warning
-          inputEl.classList.add('param-flash');
-          setTimeout(() => inputEl.classList.remove('param-flash'), 800);
-          showToast('Type a search term after the keyword', 'error');
+          // Append a space so user can type the query term immediately
+          if (!inputEl.value.endsWith(' ')) inputEl.value += ' ';
+          inputEl.focus();
         } else {
           openLink(link, queryParam);
         }
       }
-      break;
-    case 'Escape':
-      inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
-      clearEl.classList.remove('visible');
-      exitSearch();
       break;
   }
 }
@@ -505,9 +504,8 @@ function onResultClick(e) {
     if (!isNaN(idx) && results[idx]) {
       const { link, queryParam } = results[idx];
       if (link.searchParam && !queryParam) {
-        inputEl.classList.add('param-flash');
-        setTimeout(() => inputEl.classList.remove('param-flash'), 800);
-        showToast('Type a search term after the keyword', 'error');
+        if (!inputEl.value.endsWith(' ')) inputEl.value += ' ';
+        inputEl.focus();
       } else {
         openLink(link, queryParam);
       }

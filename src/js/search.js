@@ -80,20 +80,23 @@ export function search(query) {
 
   const results = [];
 
+  const hasTrailingContent = q.includes(' ');
+
   for (const link of linkCache) {
-    const s = scoreLink(link, q);
+    let s = scoreLink(link, q);
     if (s > 0) {
-      // For searchParam links, extract and attach the query parameter
       let queryParam = null;
       if (link.searchParam) {
         queryParam = extractQueryParam(q);
-        // Bonus: if user provided a parameter, boost this result
         if (queryParam) {
-          // Extra boost for having a ready-to-use parameter
-          s += 6;
+          // Strong boost: user typed a query term, this link is ready to use
+          s += 20;
         }
+      } else if (hasTrailingContent) {
+        // User typed "keyword something" — deprioritize non-search links
+        s -= 15;
       }
-      results.push({ link, score: s, queryParam });
+      if (s > 0) results.push({ link, score: s, queryParam });
     }
   }
 
