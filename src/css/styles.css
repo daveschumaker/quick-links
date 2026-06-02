@@ -994,25 +994,33 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 .empty-state {
   text-align: center;
   color: var(--text-dim);
-  padding: 40px 20px;
+  padding: 48px 20px;
 }
 .empty-state .empty-icon {
-  font-size: 40px;
-  margin-bottom: 16px;
-  filter: drop-shadow(0 0 14px rgba(67, 240, 138, 0.45));
+  width: 48px;
+  height: 48px;
+  color: var(--green-dim);
+  margin: 0 auto 18px;
+  display: block;
+  filter: drop-shadow(0 0 14px rgba(67, 240, 138, 0.4));
 }
-.empty-state h2 {
+.empty-state .empty-title {
   font-family: var(--font-display);
   font-weight: 900;
-  font-size: 22px;
+  font-size: 20px;
   color: var(--green);
   text-shadow: var(--bloom-strong);
   margin-bottom: 8px;
 }
-.empty-state p {
+.empty-state .empty-hint {
   font-family: var(--font-serif);
   font-size: 15px;
   color: var(--text-dim);
+  line-height: 1.5;
+}
+.empty-state .empty-hint strong {
+  color: var(--green-soft);
+  font-weight: 500;
 }
 
 /* ---- Scrollbar ---- */

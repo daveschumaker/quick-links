@@ -602,6 +602,16 @@ export async function renderPanels() {
     URL.revokeObjectURL(img.dataset.faviconUrl);
   });
 
+  if (pinned.length === 0 && visits.length === 0 && mostVisited.length === 0 && links.length === 0) {
+    panelEl.innerHTML = `
+      <div class="empty-state">
+        <svg class="empty-icon"><use href="#icon-plus"/></svg>
+        <div class="empty-title">No links yet</div>
+        <div class="empty-hint">Click <strong>Add link</strong> to save your first link and get started.</div>
+      </div>
+    `;
+    return;
+  }
   if (pinned.length === 0 && visits.length === 0 && mostVisited.length === 0) {
     panelEl.innerHTML = '';
     return;
