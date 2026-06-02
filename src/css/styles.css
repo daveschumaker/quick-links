@@ -523,6 +523,13 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   font-weight: 600;
 }
 
+/* Query param display in panel items */
+.query-param {
+  font-style: italic;
+  color: var(--green-soft);
+  text-shadow: var(--bloom);
+}
+
 .no-results {
   padding: 22px 16px;
   text-align: center;

@@ -580,7 +580,7 @@ async function openLink(link, queryParam = null) {
   }
   inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
   clearEl.classList.remove('visible');
-  await db.recordVisit(link.id);
+  await db.recordVisit(link.id, (link.searchParam && queryParam) ? queryParam : null);
   search.invalidateCache();
   exitSearch();
   window.open(url, '_blank', 'noopener');
@@ -593,8 +593,8 @@ export async function renderPanels() {
   if (allLinksActive) { renderAllLinks(); return; } // Re-render all-links view
 
   const links = search.getCache();
-  const [favorites, visits, mostVisited] = await Promise.all([
-    Promise.resolve(links.filter(l => l.favorite)),
+  const [pinned, visits, mostVisited] = await Promise.all([
+    db.getPinnedQueries(),
     db.getRecentVisits(10),
     db.getMostVisited(10),
   ]);
@@ -604,32 +604,36 @@ export async function renderPanels() {
     URL.revokeObjectURL(img.dataset.faviconUrl);
   });
 
-  if (favorites.length === 0 && visits.length === 0 && mostVisited.length === 0) {
+  if (pinned.length === 0 && visits.length === 0 && mostVisited.length === 0) {
     panelEl.innerHTML = '';
     return;
   }
 
   let html = '';
 
-  if (favorites.length > 0) {
+  // 01 // Favorites (pinned links + pinned queries)
+  const favLinks = links.filter(l => l.favorite);
+  if (favLinks.length > 0 || pinned.length > 0) {
     html += '<div class="recent-heading">Favorites</div>';
-    for (const link of favorites) {
+    for (const link of favLinks) {
       html += buildPanelItem(link);
+    }
+    for (const p of pinned) {
+      html += buildPanelItem(p.link, false, null, p.queryParam);
     }
   }
 
   if (visits.length > 0) {
     html += '<div class="recent-heading">Recently Visited</div>';
-    for (const { link } of visits) {
-      html += buildPanelItem(link, true);
+    for (const { link, queryParam } of visits) {
+      html += buildPanelItem(link, true, null, queryParam);
     }
   }
 
   if (mostVisited.length > 0) {
     html += '<div class="recent-heading">Most Visited</div>';
-    for (const { link, visitCount } of mostVisited) {
-      html += buildPanelItem(link, false, visitCount);
-    }
+    for (const { link, visitCount, queryParam } of mostVisited) {
+      html += buildPanelItem(link, false, visitCount, queryParam);
   }
 
   panelEl.innerHTML = html;
@@ -738,17 +742,19 @@ async function renderAllLinks() {
   attachPanelEvents(panelEl, links);
 }
 
-function buildPanelItem(link, showHide = false, visitCount = null) {
+function buildPanelItem(link, showHide = false, visitCount = null, queryParam = null) {
   const domain = extractDomain(link.url);
   const visitBadge = visitCount !== null ? ` <span class="visit-count">${visitCount}×</span>` : '';
+  const isQuery = !!queryParam;
+  const queryDisplay = isQuery ? `: <span class="query-param">${esc(queryParam)}</span>` : '';
   return `
-    <div class="recent-item" data-link-id="${link.id}">
-      <button class="action-btn star-btn${link.favorite ? ' favorited' : ''}" data-panel-star-id="${link.id}" aria-label="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}">
+    <div class="recent-item" data-link-id="${link.id}"${isQuery ? ` data-query-param="${esc(queryParam)}"` : ''}>
+      <button class="action-btn star-btn${link.favorite || isQuery ? ' favorited' : ''}" data-panel-star-id="${link.id}"${isQuery ? ` data-query="${esc(queryParam)}"` : ''} aria-label="Favorite" title="Favorite">
         <svg class="icon-star"><use href="#icon-star"/></svg>
       </button>
       ${faviconHTML(link, 28)}
       <div class="info">
-        <div class="title">${esc(link.title)}</div>
+        <div class="title">${esc(link.title)}${queryDisplay}</div>
         <div class="url-hint">${esc(domain)}${visitBadge}</div>
       </div>
       <div class="actions">
@@ -765,10 +771,12 @@ function buildPanelItem(link, showHide = false, visitCount = null) {
 
 function attachPanelEvents(container, links) {
   container.querySelectorAll('.recent-item').forEach(el => {
+    const queryParam = el.dataset.queryParam || null;
     el.querySelector('[data-panel-star-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       const btn = e.currentTarget;
-      toggleFavoritePanel(btn.dataset.panelStarId, btn);
+      const btnQuery = btn.dataset.query || null;
+      toggleFavoritePanel(btn.dataset.panelStarId, btn, btnQuery);
     });
     el.querySelector('[data-edit-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -776,23 +784,42 @@ function attachPanelEvents(container, links) {
     });
     el.querySelector('[data-hide-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      hideFromRecent(el.dataset.linkId);
+      hideFromRecent(el.dataset.linkId, queryParam);
     });
     el.addEventListener('click', () => {
       const id = el.dataset.linkId;
       const link = links.find(l => l.id === id);
-      if (link) openLink(link);
+      if (link) {
+        if (link.searchParam && queryParam) {
+          openLink(link, queryParam);
+        } else {
+          openLink(link);
+        }
+      }
     });
   });
 }
 
-async function toggleFavoritePanel(linkId, btnEl) {
+async function toggleFavoritePanel(linkId, btnEl, queryParam = null) {
   try {
-    await db.toggleFavorite(linkId);
+    if (queryParam) {
+      // Toggle pinned query
+      const pinned = await db.isPinned(linkId, queryParam);
+      if (pinned) {
+        await db.unpinQuery(linkId, queryParam);
+        showToast('Removed from favorites');
+      } else {
+        await db.pinQuery(linkId, queryParam);
+        showToast('Added to favorites');
+      }
+    } else {
+      // Toggle link favorite
+      await db.toggleFavorite(linkId);
+      const link = search.getCache().find(l => l.id === linkId);
+      showToast(link?.favorite ? 'Removed from favorites' : 'Added to favorites');
+    }
     await search.invalidateCache();
     await renderPanels();
-    const link = search.getCache().find(l => l.id === linkId);
-    showToast(link?.favorite ? 'Added to favorites' : 'Removed from favorites');
   } catch (err) {
     console.error('Toggle favorite failed:', err);
     showToast('Failed to update favorite.', 'error');

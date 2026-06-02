@@ -1,7 +1,7 @@
 // db.js — IndexedDB wrapper for Quick Links
 
 const DB_NAME = 'quicklinks-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -28,6 +28,17 @@ export function openDB() {
 
       if (!db.objectStoreNames.contains('settings')) {
         db.createObjectStore('settings', { keyPath: 'key' });
+      }
+
+      if (!db.objectStoreNames.contains('pinned')) {
+        const pinned = db.createObjectStore('pinned', { keyPath: 'id' });
+        pinned.createIndex('linkId', 'linkId', { unique: false });
+      }
+
+      // v2: add queryParam to visits
+      if (e.oldVersion < 2 && db.objectStoreNames.contains('visits')) {
+        // Can't add index in v2 upgrade without recreating, but queryParam
+        // is just a field we read — no index needed.
       }
     };
 
@@ -152,11 +163,12 @@ export function getFaviconURL(link) {
 
 // ---- Visits ----
 
-export async function recordVisit(linkId) {
+export async function recordVisit(linkId, queryParam = null) {
   const store = await txn('visits', 'readwrite');
   const visit = {
     id: crypto.randomUUID(),
     linkId,
+    queryParam,
     visitedAt: Date.now(),
   };
   await promisify(store.add(visit));
@@ -185,9 +197,10 @@ export async function getRecentVisits(limit = 10) {
             g.onerror = () => r(null);
           });
           if (link) {
-            // Deduplicate: only keep the most recent visit per link
-            if (!final.find(f => f.link.id === link.id)) {
-              final.push({ link, visitedAt: v.visitedAt });
+            // Deduplicate: only keep the most recent visit per (link, queryParam) pair
+            const key = link.id + '|' + (v.queryParam || '');
+            if (!final.find(f => f._key === key)) {
+              final.push({ link, visitedAt: v.visitedAt, queryParam: v.queryParam || null, _key: key });
             }
           }
         }
@@ -244,23 +257,76 @@ export async function toggleFavorite(linkId) {
 export async function getMostVisited(limit = 10) {
   const [links, visits] = await Promise.all([getAllLinks(), getAllVisits()]);
 
-  // Count visits per link
+  // Count visits per (linkId, queryParam) pair
   const counts = new Map();
   for (const v of visits) {
-    counts.set(v.linkId, (counts.get(v.linkId) || 0) + 1);
+    const key = v.linkId + '|' + (v.queryParam || '');
+    const existing = counts.get(key) || { linkId: v.linkId, queryParam: v.queryParam || null, count: 0 };
+    existing.count++;
+    counts.set(key, existing);
   }
 
-  // Build sorted array
+  // Build sorted array with link data
+  const linkMap = new Map(links.map(l => [l.id, l]));
   const result = [];
-  for (const link of links) {
-    const count = counts.get(link.id) || 0;
-    if (count > 0) {
-      result.push({ link, visitCount: count });
+  for (const [, data] of counts) {
+    const link = linkMap.get(data.linkId);
+    if (link) {
+      result.push({ link, visitCount: data.count, queryParam: data.queryParam });
     }
   }
 
   result.sort((a, b) => b.visitCount - a.visitCount);
   return result.slice(0, limit);
+}
+
+// ---- Pinned Queries ----
+
+export async function pinQuery(linkId, queryParam) {
+  const store = await txn('pinned', 'readwrite');
+  const pinned = {
+    id: crypto.randomUUID(),
+    linkId,
+    queryParam,
+    createdAt: Date.now(),
+  };
+  await promisify(store.add(pinned));
+  return pinned;
+}
+
+export async function unpinQuery(linkId, queryParam) {
+  const db = await openDB();
+  const tx = db.transaction('pinned', 'readwrite');
+  const store = tx.objectStore('pinned');
+  const req = store.openCursor();
+  return new Promise((resolve) => {
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) { resolve(); return; }
+      const val = cursor.value;
+      if (val.linkId === linkId && val.queryParam === queryParam) {
+        cursor.delete();
+      }
+      cursor.continue();
+    };
+    req.onerror = () => resolve();
+  });
+}
+
+export async function getPinnedQueries() {
+  const store = await txn('pinned');
+  const all = await promisify(store.getAll());
+  // Join with links
+  const links = await getAllLinks();
+  const linkMap = new Map(links.map(l => [l.id, l]));
+  return all
+    .map(p => ({ ...p, link: linkMap.get(p.linkId) }))
+    .filter(p => p.link);
+}
+
+export async function isPinned(linkId, queryParam) {
+  const all = await getPinnedQueries();
+  return all.some(p => p.linkId === linkId && p.queryParam === queryParam);
 }
 
 // ---- Import / Export ----
