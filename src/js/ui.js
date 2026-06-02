@@ -510,6 +510,9 @@ function renderSearchResults() {
           ${paramHint}
         </div>
         <div class="actions">
+          <button class="action-btn" data-share-id="${link.id}" aria-label="Share" title="Share">
+            <svg><use href="#icon-share"/></svg>
+          </button>
           <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
             <svg><use href="#icon-edit"/></svg>
           </button>
@@ -526,6 +529,12 @@ function renderSearchResults() {
 }
 
 function onResultClick(e) {
+  const shareBtn = e.target.closest('[data-share-id]');
+  if (shareBtn) {
+    e.stopPropagation();
+    shareLink(shareBtn.dataset.shareId);
+    return;
+  }
   const starBtn = e.target.closest('[data-star-id]');
   if (starBtn) {
     e.stopPropagation();
@@ -766,17 +775,20 @@ async function renderAllLinks() {
   }).join('');
 
   let html = `<div class="recent-heading">All Links</div>`;
-  html += `<div class="sort-bar">${sortButtons.map(s => {
+  html += `<div class="sort-bar sort-bar-with-actions">${sortButtons.map(s => {
     const active = allLinksSort === s.key;
     return `<button class="sort-btn${active ? ' active' : ''}" data-sort="${s.key}">${active ? dirIcon + ' ' : ''}${s.label}</button>`;
-  }).join('')}</div>`;
+  }).join('')}<button class="sort-btn select-all-btn" id="btn-select-all" title="Select all"><svg style="width:14px;height:14px"><use href="#icon-square"/></svg></button><button class="sort-btn export-selected-btn hidden" id="btn-export-selected">Export selected</button></div>`;
 
   for (const { link, visitCount, lastVisited } of decorated) {
     const domain = extractDomain(link.url);
     const badge = visitCount > 0 ? ` <span class="visit-count">${visitCount}×</span>` : '';
     const last = lastVisited > 0 ? ` · Visited ${formatDate(lastVisited)}` : '';
     html += `
-      <div class="recent-item" data-link-id="${link.id}">
+      <div class="recent-item all-link-row" data-link-id="${link.id}">
+        <button class="action-btn check-btn" data-check-id="${link.id}" aria-label="Select" title="Select">
+          <svg><use href="#icon-square"/></svg>
+        </button>
         <button class="action-btn star-btn${link.favorite ? ' favorited' : ''}" data-panel-star-id="${link.id}" aria-label="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}">
           <svg class="icon-star"><use href="#icon-star"/></svg>
         </button>
@@ -786,6 +798,9 @@ async function renderAllLinks() {
           <div class="url-hint">${esc(domain)}${badge}${last}</div>
         </div>
         <div class="actions">
+          <button class="action-btn" data-panel-share-id="${link.id}" aria-label="Share" title="Share">
+            <svg><use href="#icon-share"/></svg>
+          </button>
           <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
             <svg><use href="#icon-edit"/></svg>
           </button>
@@ -797,12 +812,11 @@ async function renderAllLinks() {
   panelEl.innerHTML = html;
 
   // Sort button events
-  panelEl.querySelectorAll('.sort-btn').forEach(btn => {
+  panelEl.querySelectorAll('.sort-btn[data-sort]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const key = btn.dataset.sort;
       if (allLinksSort === key) {
-        // Toggle direction
         allLinksDir = allLinksDir === 'desc' ? 'asc' : 'desc';
       } else {
         allLinksSort = key;
@@ -810,6 +824,53 @@ async function renderAllLinks() {
       }
       renderAllLinks();
     });
+  });
+
+  // Multi-select state
+  const selectedIds = new Set();
+  const exportSelectedBtn = panelEl.querySelector('#btn-export-selected');
+  const selectAllBtn = panelEl.querySelector('#btn-select-all');
+
+  function updateSelectionUI() {
+    const checkBtns = panelEl.querySelectorAll('.check-btn svg use');
+    checkBtns.forEach(u => {
+      const btn = u.closest('.check-btn');
+      const id = btn.dataset.checkId;
+      u.setAttribute('href', selectedIds.has(id) ? '#icon-check-square' : '#icon-square');
+    });
+    exportSelectedBtn.classList.toggle('hidden', selectedIds.size === 0);
+    exportSelectedBtn.textContent = `Export ${selectedIds.size} selected`;
+    // Select all button state
+    const allChecked = decorated.length > 0 && selectedIds.size === decorated.length;
+    selectAllBtn.querySelector('use').setAttribute('href', allChecked ? '#icon-check-square' : '#icon-square');
+  }
+
+  // Individual checkboxes
+  panelEl.querySelectorAll('.check-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.checkId;
+      if (selectedIds.has(id)) selectedIds.delete(id);
+      else selectedIds.add(id);
+      updateSelectionUI();
+    });
+  });
+
+  // Select all toggle
+  selectAllBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (selectedIds.size === decorated.length) {
+      selectedIds.clear();
+    } else {
+      decorated.forEach(({ link }) => selectedIds.add(link.id));
+    }
+    updateSelectionUI();
+  });
+
+  // Export selected
+  exportSelectedBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    await onExportLinks([...selectedIds]);
   });
 
   // Item events
@@ -832,6 +893,9 @@ function buildPanelItem(link, showHide = false, visitCount = null, queryParam = 
         <div class="url-hint">${esc(domain)}${visitBadge}</div>
       </div>
       <div class="actions">
+        <button class="action-btn" data-panel-share-id="${link.id}" aria-label="Share" title="Share">
+          <svg><use href="#icon-share"/></svg>
+        </button>
         <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
           <svg><use href="#icon-edit"/></svg>
         </button>
@@ -851,6 +915,10 @@ function attachPanelEvents(container, links) {
       const btn = e.currentTarget;
       const btnQuery = btn.dataset.query || null;
       toggleFavoritePanel(btn.dataset.panelStarId, btn, btnQuery);
+    });
+    el.querySelector('[data-panel-share-id]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      shareLink(el.dataset.linkId);
     });
     el.querySelector('[data-edit-id]')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1259,6 +1327,41 @@ function openAboutModal() {
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 }
 
+// ---- Share ----
+
+async function shareLink(linkId) {
+  try {
+    const data = await db.exportLinks([linkId]);
+    const json = JSON.stringify(data, null, 2);
+    await navigator.clipboard.writeText(json);
+    showToast('Link copied to clipboard');
+  } catch (err) {
+    console.error('Share failed:', err);
+    showToast('Failed to share link.', 'error');
+  }
+}
+
+async function onExportLinks(linkIds) {
+  try {
+    const data = await db.exportLinks(linkIds);
+    const json = JSON.stringify(data, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const date = new Date().toISOString().slice(0, 10);
+    a.download = `quick-links-share-${date}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${data.links.length} link(s)`);
+  } catch (err) {
+    console.error('Export failed:', err);
+    showToast('Export failed: ' + err.message, 'error');
+  }
+}
+
 // ---- Import / Export Handlers ----
 
 async function onExport() {
@@ -1287,35 +1390,92 @@ async function onExport() {
 async function onImport(e) {
   const file = e.target.files[0];
   if (!file) return;
+  e.target.value = '';
 
-  const links = search.getCache();
-  const msg = links.length > 0
-    ? `This will replace all ${links.length} existing link(s) with the imported data. Continue?`
-    : 'Import links from this file?';
-
-  if (!confirm(msg)) {
-    e.target.value = '';
+  let data;
+  try {
+    const text = await file.text();
+    data = JSON.parse(text);
+  } catch {
+    showToast('File is not valid JSON.', 'error');
+    return;
+  }
+  if (!data.version || !Array.isArray(data.links)) {
+    showToast('Not a valid Quick Links export file.', 'error');
     return;
   }
 
-  try {
-    const text = await file.text();
-    let data;
-    try { data = JSON.parse(text); }
-    catch { throw new Error('File is not valid JSON.'); }
-    if (!data.version || !Array.isArray(data.links)) {
-      throw new Error('Not a valid Quick Links export file.');
+  const isShare = data.type === 'share';
+  const existingCount = search.getCache().length;
+
+  openImportModal(data, isShare, existingCount);
+}
+
+function openImportModal(data, isShare, existingCount) {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal">
+      <div class="modal-header">
+        <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
+        <div class="modal-title">Import</div>
+      </div>
+      <div class="import-info">
+        <p>This file contains <strong>${data.links.length} link(s)</strong>${isShare ? ' (shared bundle)' : ' (full backup)'}.</p>
+        <p>You currently have <strong>${existingCount} link(s)</strong>.</p>
+      </div>
+      <div class="import-actions">
+        <button class="import-option" id="import-merge">
+          <div class="import-option-title">Merge</div>
+          <div class="import-option-desc">Add new links alongside your existing ones. Duplicates (same URL) are skipped.</div>
+        </button>
+        <button class="import-option import-option-danger" id="import-replace">
+          <div class="import-option-title">Replace All</div>
+          <div class="import-option-desc">Delete all current links and replace with the imported data.</div>
+        </button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  fabEl.classList.add('hidden');
+
+  const close = () => { overlay.remove(); fabEl.classList.remove('hidden'); };
+  overlay.querySelector('.modal-back').addEventListener('click', close);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+
+  overlay.querySelector('#import-merge').addEventListener('click', async () => {
+    close();
+    try {
+      const result = await db.importDataMerge(data);
+      await search.invalidateCache();
+      await renderPanels();
+      showToast(`Added ${result.added} link(s), skipped ${result.skipped} duplicate(s)`);
+    } catch (err) {
+      console.error('Merge import failed:', err);
+      showToast('Import failed: ' + err.message, 'error');
     }
-    await db.importData(data);
-    await search.invalidateCache();
-    await renderPanels();
-    const count = search.getCache().length;
-    showToast(`Imported ${count} link(s)!`);
-  } catch (err) {
-    console.error('Import failed:', err);
-    showToast('Import failed: ' + err.message, 'error');
-  }
-  e.target.value = '';
+  });
+
+  overlay.querySelector('#import-replace').addEventListener('click', async () => {
+    if (!confirm(`Replace all ${existingCount} existing link(s)? This cannot be undone.`)) return;
+    close();
+    try {
+      await db.importData(data);
+      await search.invalidateCache();
+      await renderPanels();
+      const count = search.getCache().length;
+      showToast(`Imported ${count} link(s)!`);
+    } catch (err) {
+      console.error('Import failed:', err);
+      showToast('Import failed: ' + err.message, 'error');
+    }
+  });
+
+  const onKey = (e) => {
+    if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); }
+  };
+  document.addEventListener('keydown', onKey);
 }
 
 // ---- Export Backup Warning ----

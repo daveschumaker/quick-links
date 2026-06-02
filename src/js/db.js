@@ -395,9 +395,35 @@ export async function exportData() {
 
   return {
     version: 1,
+    type: 'backup',
     exportedAt: new Date().toISOString(),
     links: exportLinks,
     visits: visits.map(v => ({ linkId: v.linkId, visitedAt: v.visitedAt })),
+  };
+}
+
+export async function exportLinks(linkIds) {
+  const links = await getAllLinks();
+  const selected = links.filter(l => linkIds.includes(l.id));
+
+  const exportLinks = await Promise.all(selected.map(async (link) => ({
+    id: link.id,
+    title: link.title,
+    description: link.description,
+    url: link.url,
+    keywords: link.keywords,
+    faviconBase64: await blobToBase64(link.favicon),
+    favorite: link.favorite || false,
+    searchParam: link.searchParam || false,
+    createdAt: link.createdAt,
+    updatedAt: link.updatedAt,
+  })));
+
+  return {
+    version: 1,
+    type: 'share',
+    exportedAt: new Date().toISOString(),
+    links: exportLinks,
   };
 }
 
@@ -447,6 +473,42 @@ export async function importData(data) {
     tx.oncomplete = res;
     tx.onerror = rej;
   });
+}
+
+export async function importDataMerge(data) {
+  if (!data || data.version !== 1 || !Array.isArray(data.links)) {
+    throw new Error('Invalid or unsupported export format');
+  }
+
+  const existing = await getAllLinks();
+  const existingURLs = new Set(existing.map(l => l.url));
+
+  let added = 0;
+  let skipped = 0;
+
+  for (const link of data.links) {
+    if (existingURLs.has(link.url)) {
+      skipped++;
+      continue;
+    }
+    const record = {
+      id: crypto.randomUUID(), // always new ID to avoid collisions
+      title: link.title || '',
+      description: link.description || '',
+      url: link.url || '',
+      keywords: normalizeKeywords(link.keywords),
+      favicon: base64ToBlob(link.faviconBase64),
+      favorite: link.favorite || false,
+      searchParam: link.searchParam || false,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const store = await txn('links', 'readwrite');
+    await promisify(store.add(record));
+    added++;
+  }
+
+  return { added, skipped };
 }
 
 async function clearStore(db, storeName) {
