@@ -791,7 +791,7 @@ async function renderAllLinks() {
         </button>
         ${faviconHTML(link, 28)}
         <div class="info">
-          <div class="title">${esc(link.title)}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
+          <div class="title">${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
           <div class="url-hint">${esc(domain)}${badge}${last}</div>
         </div>
         <div class="actions">
@@ -839,7 +839,7 @@ function buildPanelItem(link, showHide = false, visitCount = null, queryParam = 
       </button>
       ${faviconHTML(link, 28)}
       <div class="info">
-        <div class="title">${esc(link.title)}${queryDisplay}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
+        <div class="title">${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${queryDisplay}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
         <div class="url-hint">${esc(domain)}${visitBadge}</div>
       </div>
       <div class="actions">
