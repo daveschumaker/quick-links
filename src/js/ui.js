@@ -140,7 +140,7 @@ function renderCropToBlob(state) {
       canvas.toBlob(blob => {
         if (blob) resolve(blob);
         else reject(new Error('Canvas toBlob returned null'));
-      }, 'image/png', 0.9);
+      }, 'image/webp', 0.80);
     } catch (err) {
       reject(err);
     }
