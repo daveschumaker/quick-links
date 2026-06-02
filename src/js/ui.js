@@ -40,6 +40,33 @@ function showToast(message, type = 'success', duration = 2500) {
   }, duration);
 }
 
+function showUndoToast(message, onUndo, duration = 4000) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const toast = document.createElement('div');
+  toast.className = 'toast undo-toast';
+  const msg = document.createElement('span');
+  msg.textContent = message;
+  const btn = document.createElement('button');
+  btn.className = 'undo-btn';
+  btn.textContent = 'Undo';
+  toast.appendChild(msg);
+  toast.appendChild(btn);
+  document.body.appendChild(toast);
+  let undone = false;
+  btn.addEventListener('click', () => {
+    undone = true;
+    toast.remove();
+    onUndo();
+  });
+  setTimeout(() => {
+    if (!undone) {
+      toast.style.opacity = '0';
+      toast.style.transition = 'opacity 0.3s';
+      setTimeout(() => toast.remove(), 300);
+    }
+  }, duration);
+}
+
 // ---- Letter Avatar HTML ----
 
 function letterAvatarHTML(title, size = 32) {
@@ -335,6 +362,17 @@ export function renderApp(root) {
     inputEl.focus();
     caretCtrl.showCaret();
   }
+
+  // Cmd/Ctrl+K to focus search
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      // Don't hijack if a modal is open
+      if (document.querySelector('.modal-overlay')) return;
+      e.preventDefault();
+      inputEl.focus();
+      if (caretCtrl) caretCtrl.showCaret();
+    }
+  });
 }
 
 // ---- Search Input Handlers ----
@@ -463,8 +501,8 @@ function renderSearchResults() {
         </button>
         ${faviconHTML(link)}
         <div class="info">
-          <div class="title">${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}</div>
-          ${link.description ? `<div class="desc">${esc(link.description)}</div>` : ''}
+          <div class="title">${highlightMatch(link.title, inputEl.value)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}</div>
+          ${link.description ? `<div class="desc">${highlightMatch(link.description, inputEl.value)}</div>` : ''}
           <div class="url-hint">${esc(domain)} &middot; Added ${formatDate(link.createdAt)}</div>
           ${paramHint}
         </div>
@@ -531,14 +569,29 @@ function updateSelected() {
 async function confirmDelete(linkId) {
   const link = await db.getLink(linkId);
   if (!link) return;
-  if (!confirm(`Delete "${link.title}"?`)) return;
+  const visits = await db.getVisitsForLink(linkId);
   try {
     await db.deleteLink(linkId);
     await search.invalidateCache();
     inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
     clearEl.classList.remove('visible');
     exitSearch();
-    showToast(`Deleted "${link.title}"`);
+    showUndoToast(`Deleted "${link.title}"`, async () => {
+      try {
+        // Re-add the link
+        const restored = await db.addLinkDirect(link);
+        // Re-add visits
+        for (const v of visits) {
+          await db.recordVisit(linkId, v.queryParam);
+        }
+        await search.invalidateCache();
+        renderPanels();
+        showToast('Restored!');
+      } catch (err) {
+        console.error('Undo restore failed:', err);
+        showToast('Failed to restore link.', 'error');
+      }
+    });
   } catch (err) {
     console.error('Delete failed:', err);
     showToast('Failed to delete link.', 'error');
@@ -1193,6 +1246,17 @@ function esc(str) {
   const d = document.createElement('div');
   d.textContent = str || '';
   return d.innerHTML;
+}
+
+function highlightMatch(text, query) {
+  if (!text || !query) return esc(text);
+  const escaped = esc(text);
+  const q = query.trim().split(/\s+/)[0].toLowerCase(); // first word only
+  if (!q) return escaped;
+  const lower = escaped.toLowerCase();
+  const idx = lower.indexOf(q);
+  if (idx === -1) return escaped;
+  return escaped.slice(0, idx) + '<mark>' + escaped.slice(idx, idx + q.length) + '</mark>' + escaped.slice(idx + q.length);
 }
 
 function formatDate(ts) {

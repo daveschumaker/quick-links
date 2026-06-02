@@ -309,6 +309,13 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   text-overflow: ellipsis;
   margin-top: 1px;
 }
+
+.result-item mark {
+  background: none;
+  color: var(--green);
+  font-weight: 700;
+  text-shadow: var(--bloom-strong);
+}
 .result-item .url-hint {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -985,6 +992,28 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   border-color: rgba(239, 106, 106, 0.4);
   box-shadow: 0 0 0 1px rgba(239, 106, 106, 0.3), 0 0 22px -6px rgba(239, 106, 106, 0.5);
 }
+.toast.undo-toast {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-dim);
+  border-color: var(--border);
+}
+.undo-btn {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--green);
+  background: #0a160f;
+  border: 1px solid var(--green-dim);
+  border-radius: 5px;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s, border-color 0.15s;
+}
+.undo-btn:hover { color: var(--green-soft); border-color: var(--green); }
 @keyframes toastIn {
   from { opacity: 0; transform: translate(-50%, 8px); }
   to   { opacity: 1; transform: translate(-50%, 0); }

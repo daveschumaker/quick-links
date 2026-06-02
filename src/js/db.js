@@ -117,6 +117,30 @@ export async function updateLink(id, changes) {
   return updated;
 }
 
+export async function addLinkDirect(link) {
+  // Restore a link as-is (for undo delete)
+  const store = await txn('links', 'readwrite');
+  await promisify(store.put(link));
+  return link;
+}
+
+export async function getVisitsForLink(linkId) {
+  const db = await openDB();
+  const tx = db.transaction('visits', 'readonly');
+  const index = tx.objectStore('visits').index('linkId');
+  return new Promise((resolve) => {
+    const results = [];
+    const req = index.openCursor(IDBKeyRange.only(linkId));
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) { resolve(results); return; }
+      results.push(cursor.value);
+      cursor.continue();
+    };
+    req.onerror = () => resolve([]);
+  });
+}
+
 export async function deleteLink(id) {
   const db = await openDB();
 
