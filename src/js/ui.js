@@ -284,7 +284,7 @@ export function renderApp(root) {
   searchContainer.innerHTML = `
     <div class="search-wrap">
       <svg class="search-icon"><use href="#icon-search"/></svg>
-      <input type="text" class="search-input" placeholder="Search links..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <input type="text" class="search-input" placeholder="Search links... #tag" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       <button class="search-clear" aria-label="Clear search"><svg><use href="#icon-x"/></svg></button>
     </div>
   `;
@@ -504,7 +504,7 @@ function renderSearchResults() {
         </button>
         ${faviconHTML(link)}
         <div class="info">
-          <div class="title">${highlightMatch(link.title, inputEl.value)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}</div>
+          <div class="title">${highlightMatch(link.title, inputEl.value)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
           ${link.description ? `<div class="desc">${highlightMatch(link.description, inputEl.value)}</div>` : ''}
           <div class="url-hint">${esc(domain)} &middot; Added ${formatDate(link.createdAt)}</div>
           ${paramHint}
@@ -791,7 +791,7 @@ async function renderAllLinks() {
         </button>
         ${faviconHTML(link, 28)}
         <div class="info">
-          <div class="title">${esc(link.title)}</div>
+          <div class="title">${esc(link.title)}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
           <div class="url-hint">${esc(domain)}${badge}${last}</div>
         </div>
         <div class="actions">
@@ -839,7 +839,7 @@ function buildPanelItem(link, showHide = false, visitCount = null, queryParam = 
       </button>
       ${faviconHTML(link, 28)}
       <div class="info">
-        <div class="title">${esc(link.title)}${queryDisplay}</div>
+        <div class="title">${esc(link.title)}${queryDisplay}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
         <div class="url-hint">${esc(domain)}${visitBadge}</div>
       </div>
       <div class="actions">
@@ -965,6 +965,11 @@ async function openModal(linkId, prefillTitle = '') {
         <input type="text" id="field-keywords" value="${isEdit ? esc(link.keywords.join(', ')) : ''}" placeholder="git, hosting, code">
       </div>
 
+      <div class="form-group">
+        <label for="field-tags">Tags (comma separated, no spaces)</label>
+        <input type="text" id="field-tags" value="${isEdit ? esc((link.tags || []).join(', ')) : ''}" placeholder="dev, social, work">
+      </div>
+
       <div class="form-group form-row">
         <label class="toggle-label">
           <input type="checkbox" id="field-searchparam"${isEdit && link.searchParam ? ' checked' : ''}>
@@ -1006,6 +1011,7 @@ async function openModal(linkId, prefillTitle = '') {
   const descInput = overlay.querySelector('#field-desc');
   const urlInput = overlay.querySelector('#field-url');
   const kwInput = overlay.querySelector('#field-keywords');
+  const tagsInput = overlay.querySelector('#field-tags');
   const searchParamInput = overlay.querySelector('#field-searchparam');
   const searchParamHint = overlay.querySelector('#searchparam-hint');
   const previewEl = overlay.querySelector('#favicon-preview');
@@ -1097,14 +1103,14 @@ async function openModal(linkId, prefillTitle = '') {
       if (cropState) faviconBlob = await renderCropToBlob(cropState);
 
       if (isEdit) {
-        const changes = { title, description: descInput.value.trim(), url, keywords: kwInput.value, searchParam: searchParamInput.checked };
+        const changes = { title, description: descInput.value.trim(), url, keywords: kwInput.value, tags: tagsInput.value, searchParam: searchParamInput.checked };
         if (cropState) changes.favicon = faviconBlob;
         else if (faviconRemoved) changes.favicon = null;
         await db.updateLink(currentEditId, changes);
       } else {
         await db.addLink({
           title, description: descInput.value.trim(), url,
-          keywords: kwInput.value, favicon: faviconBlob, searchParam: searchParamInput.checked,
+          keywords: kwInput.value, tags: tagsInput.value, favicon: faviconBlob, searchParam: searchParamInput.checked,
         });
       }
 
@@ -1322,7 +1328,7 @@ async function onExport() {
             </button>
             ${faviconHTML(link, 24)}
             <div class="info">
-              <div class="title">${esc(link.title)}</div>
+              <div class="title">${esc(link.title)}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
               <div class="url-hint">${esc(extractDomain(link.url))}</div>
             </div>
           </div>

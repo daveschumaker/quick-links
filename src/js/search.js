@@ -57,6 +57,16 @@ function scoreLink(link, q) {
     }
   }
 
+  // Tag scoring
+  const tags = link.tags || [];
+  for (const tag of tags) {
+    if (tag === q || tag === q.replace(/^#/, '')) {
+      score += 15;
+    } else if (tag.startsWith(q.replace(/^#/, ''))) {
+      score += 10;
+    }
+  }
+
   return score;
 }
 
@@ -75,7 +85,11 @@ function extractQueryParam(fullQuery) {
 // ---- Search ----
 
 export function search(query) {
-  const q = query.trim().toLowerCase();
+  const raw = query.trim().toLowerCase();
+  if (!raw) return [];
+
+  const isTagSearch = raw.startsWith('#');
+  const q = isTagSearch ? raw.slice(1) : raw;
   if (!q) return [];
 
   const results = [];
@@ -83,6 +97,25 @@ export function search(query) {
   const hasTrailingContent = q.includes(' ');
 
   for (const link of linkCache) {
+    // Tag-only search: only score tags
+    if (isTagSearch) {
+      const tags = link.tags || [];
+      let tagScore = 0;
+      for (const tag of tags) {
+        if (tag === q) tagScore = 20;
+        else if (tag.startsWith(q)) tagScore = Math.max(tagScore, 12);
+        else if (tag.includes(q)) tagScore = Math.max(tagScore, 5);
+      }
+      if (tagScore > 0) {
+        let queryParam = null;
+        if (link.searchParam) {
+          queryParam = extractQueryParam(raw);
+        }
+        results.push({ link, score: tagScore, queryParam });
+      }
+      continue;
+    }
+
     let s = scoreLink(link, q);
     if (s > 0) {
       let queryParam = null;

@@ -78,9 +78,17 @@ export function normalizeKeywords(raw) {
   )];
 }
 
+export function normalizeTags(raw) {
+  if (!raw) return [];
+  const arr = Array.isArray(raw) ? raw : raw.split(',');
+  return [...new Set(
+    arr.map(t => String(t).trim().toLowerCase().replace(/\s+/g, '-')).filter(t => t.length > 0)
+  )];
+}
+
 // ---- Link CRUD ----
 
-export async function addLink({ title, description, url, keywords, favicon, searchParam }) {
+export async function addLink({ title, description, url, keywords, tags, favicon, searchParam }) {
   const store = await txn('links', 'readwrite');
   const link = {
     id: crypto.randomUUID(),
@@ -88,6 +96,7 @@ export async function addLink({ title, description, url, keywords, favicon, sear
     description: (description || '').trim(),
     url: url.trim(),
     keywords: normalizeKeywords(keywords),
+    tags: normalizeTags(tags),
     favicon: favicon || null,
     favorite: false,
     searchParam: !!searchParam,
@@ -112,6 +121,9 @@ export async function updateLink(id, changes) {
   };
   if (changes.keywords !== undefined) {
     updated.keywords = normalizeKeywords(changes.keywords);
+  }
+  if (changes.tags !== undefined) {
+    updated.tags = normalizeTags(changes.tags);
   }
   await promisify(store.put(updated));
   return updated;
@@ -386,6 +398,7 @@ export async function exportData() {
     description: link.description,
     url: link.url,
     keywords: link.keywords,
+    tags: link.tags || [],
     faviconBase64: await blobToBase64(link.favicon),
     favorite: link.favorite || false,
     searchParam: link.searchParam || false,
@@ -412,6 +425,7 @@ export async function exportLinks(linkIds) {
     description: link.description,
     url: link.url,
     keywords: link.keywords,
+    tags: link.tags || [],
     faviconBase64: await blobToBase64(link.favicon),
     favorite: link.favorite || false,
     searchParam: link.searchParam || false,
@@ -445,6 +459,7 @@ export async function importData(data) {
       description: link.description || '',
       url: link.url || '',
       keywords: normalizeKeywords(link.keywords),
+      tags: normalizeTags(link.tags),
       favicon: base64ToBlob(link.faviconBase64),
       favorite: link.favorite || false,
     searchParam: link.searchParam || false,
@@ -497,6 +512,7 @@ export async function importDataMerge(data) {
       description: link.description || '',
       url: link.url || '',
       keywords: normalizeKeywords(link.keywords),
+      tags: normalizeTags(link.tags),
       favicon: base64ToBlob(link.faviconBase64),
       favorite: link.favorite || false,
       searchParam: link.searchParam || false,

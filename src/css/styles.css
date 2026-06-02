@@ -461,6 +461,19 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   margin-left: 6px;
   letter-spacing: 0.02em;
 }
+.tag-badge {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--green-soft);
+  background: rgba(67, 240, 138, 0.08);
+  border: 1px solid var(--green-dim);
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 5px;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+  white-space: nowrap;
+}
 .param-preview {
   font-family: var(--font-mono);
   font-size: 11px;
