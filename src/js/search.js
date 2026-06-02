@@ -97,16 +97,30 @@ export function search(query) {
   const hasTrailingContent = q.includes(' ');
 
   for (const link of linkCache) {
-    // Tag-only search: only score tags
+    // Tag search: #tag [filter]
     if (isTagSearch) {
+      const parts = q.split(/\s+/);
+      const tagQ = parts[0];
+      const filterQ = parts.length > 1 ? parts.slice(1).join(' ') : null;
+
       const tags = link.tags || [];
       let tagScore = 0;
       for (const tag of tags) {
-        if (tag === q) tagScore = 20;
-        else if (tag.startsWith(q)) tagScore = Math.max(tagScore, 12);
-        else if (tag.includes(q)) tagScore = Math.max(tagScore, 5);
+        if (tag === tagQ) tagScore = 20;
+        else if (tag.startsWith(tagQ)) tagScore = Math.max(tagScore, 12);
+        else if (tag.includes(tagQ)) tagScore = Math.max(tagScore, 5);
       }
       if (tagScore > 0) {
+        // If there's a filter term, further score by title/keyword/description
+        if (filterQ) {
+          const f = filterQ;
+          const titleLower = link.title.toLowerCase();
+          if (titleLower.includes(f)) tagScore += 8;
+          for (const kw of link.keywords) {
+            if (kw.includes(f)) { tagScore += 5; break; }
+          }
+          if (link.description && link.description.toLowerCase().includes(f)) tagScore += 3;
+        }
         let queryParam = null;
         if (link.searchParam) {
           queryParam = extractQueryParam(raw);

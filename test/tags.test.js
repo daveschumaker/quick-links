@@ -148,3 +148,40 @@ describe('tags — export/import', () => {
     expect(b.tags).toEqual(['new', 'stuff']);
   });
 });
+
+describe('tags — #tag with filter', () => {
+  it('#news hack filters to tag+keyword matches', async () => {
+    await seedLinks([
+      link({ title: 'Hacker News', url: 'https://hn.com', tags: 'news', keywords: 'hack' }),
+      link({ title: 'CNN', url: 'https://cnn.com', tags: 'news' }),
+      link({ title: 'Reddit', url: 'https://reddit.com', tags: 'social', keywords: 'hack' }),
+    ]);
+
+    const results = search('#news hack');
+    expect(results).toHaveLength(2); // Both #news links, but Hacker News ranked higher
+    expect(results[0].link.title).toBe('Hacker News');
+    expect(results[1].link.title).toBe('CNN');
+  });
+
+  it('#news with filter excludes non-matching tags', async () => {
+    await seedLinks([
+      link({ title: 'Hacker News', url: 'https://hn.com', tags: 'news' }),
+      link({ title: 'Reddit', url: 'https://reddit.com', tags: 'social' }),
+    ]);
+
+    const results = search('#news');
+    expect(results).toHaveLength(1);
+    expect(results[0].link.title).toBe('Hacker News');
+  });
+
+  it('#news hack does not show results from other tags', async () => {
+    await seedLinks([
+      link({ title: 'Hacker News', url: 'https://hn.com', tags: 'news' }),
+      link({ title: 'Hack The Box', url: 'https://htb.com', tags: 'security', keywords: 'hack' }),
+    ]);
+
+    const results = search('#news hack');
+    expect(results).toHaveLength(1);
+    expect(results[0].link.title).toBe('Hacker News');
+  });
+});
