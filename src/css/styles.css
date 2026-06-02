@@ -637,6 +637,10 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 .fab {
   position: fixed;
   bottom: calc(62px + var(--safe-bottom));
+  transition: bottom 0.2s ease;
+}
+body.footer-expanded .fab {
+  bottom: calc(90px + var(--safe-bottom));
   right: 28px;
   height: 48px;
   padding: 0 13px;            /* collapsed: 13 + 22(icon) + 13 = 48 → circle */

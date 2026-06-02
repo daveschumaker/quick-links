@@ -1222,12 +1222,18 @@ export async function updateExportWarning() {
   const el = document.getElementById('export-warning');
   if (!el) return;
   const links = search.getCache();
-  if (links.length === 0) { el.style.display = 'none'; return; }
+  if (links.length === 0) {
+    el.style.display = 'none';
+    document.body.classList.remove('footer-expanded');
+    return;
+  }
   const lastExported = await db.getSetting('lastExported', null);
   if (lastExported === null || (Date.now() - lastExported) > EXPORT_WARN_DAYS * 86400000) {
     el.style.display = '';
+    document.body.classList.add('footer-expanded');
   } else {
     el.style.display = 'none';
+    document.body.classList.remove('footer-expanded');
   }
 }
 
