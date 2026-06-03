@@ -3,7 +3,14 @@
    Green monochrome CRT (P1 phosphor) aesthetic
    ============================================ */
 
-/* Self-hosted fonts so the app works fully offline. */
+/* Self-hosted fonts so the app works fully offline.
+   Each face is paired with a metric-overridden fallback that maps the
+   system font's geometry onto the real font's exact em-box so the
+   swap from fallback → real font produces zero pixel-level shift.
+   Override values computed from the woff2 OS/2 sTypo* metrics against
+   canonical Georgia / SF Mono metrics. */
+
+/* ---- Fraunces 900 (display) ---- */
 @font-face {
   font-family: 'Fraunces';
   font-style: normal;
@@ -11,6 +18,21 @@
   font-display: swap;
   src: url('../../fonts/Fraunces-Black.woff2') format('woff2');
 }
+@font-face {
+  /* Empirically tuned: x-height-based size-adjust under-shrinks for the
+     Fraunces Black → Georgia Bold mapping. Width-match the measured real
+     glyph advance, then rescale ascent/descent to keep the absolute
+     line-box height at the real font's value. */
+  font-family: 'Fraunces Fallback';
+  font-style: normal;
+  font-weight: 900;
+  src: local('Georgia');
+  size-adjust: 115.85%;
+  ascent-override: 84.86%;
+  descent-override: 22.13%;
+  line-gap-override: 0%;
+}
+/* ---- Newsreader 400 + 500 (body serif) ---- */
 @font-face {
   font-family: 'Newsreader';
   font-style: normal;
@@ -25,6 +47,18 @@
   font-display: swap;
   src: url('../../fonts/Newsreader-Medium.woff2') format('woff2');
 }
+@font-face {
+  /* See note on Fraunces Fallback above — same empirical-tune approach. */
+  font-family: 'Newsreader Fallback';
+  font-style: normal;
+  font-weight: 400 500;
+  src: local('Georgia');
+  size-adjust: 92.56%;
+  ascent-override: 70.55%;
+  descent-override: 25.43%;
+  line-gap-override: 0%;
+}
+/* ---- JetBrains Mono 400 / 500 / 600 / 700 (UI workhorse) ---- */
 @font-face {
   font-family: 'JetBrains Mono';
   font-style: normal;
@@ -52,6 +86,20 @@
   font-weight: 700;
   font-display: swap;
   src: url('../../fonts/JetBrainsMono-Bold.woff2') format('woff2');
+}
+@font-face {
+  /* Important: Chrome on macOS resolves local() by PostScript name only,
+     not family name. So local('Menlo') silently misses; local('Menlo-Regular')
+     hits. Menlo's intrinsic metrics already match JetBrains Mono within
+     a sub-pixel, so size-adjust would over-correct — we tune ascent/descent
+     to match JBM's exact line box and skip size-adjust. */
+  font-family: 'JetBrains Mono Fallback';
+  font-style: normal;
+  font-weight: 400 700;
+  src: local('Menlo-Regular'), local('Consolas'), local('Courier New');
+  ascent-override: 102.00%;
+  descent-override: 30.00%;
+  line-gap-override: 0%;
 }
 
 :root {
@@ -82,10 +130,11 @@
   --bloom: 0 0 2px rgba(67, 240, 138, 0.45);          /* subtle text bloom */
   --bloom-strong: 0 0 22px rgba(67, 240, 138, 0.45);  /* heading glow */
 
-  /* Type */
-  --font-display: 'Fraunces', Georgia, serif;
-  --font-serif: 'Newsreader', Georgia, serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  /* Type — the *-Fallback families are metric-adjusted local fonts that
+     produce zero layout shift when the real woff2 swaps in. */
+  --font-display: 'Fraunces', 'Fraunces Fallback', Georgia, serif;
+  --font-serif: 'Newsreader', 'Newsreader Fallback', Georgia, serif;
+  --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   /* Geometry */
   --radius: 10px;

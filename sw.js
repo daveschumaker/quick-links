@@ -2,7 +2,7 @@
 // serves from cache on subsequent loads. Bump CACHE_VERSION whenever
 // any precached asset changes — old caches are purged on activate.
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v4';
 const CACHE_NAME = `quick-links-${CACHE_VERSION}`;
 
 // All assets the app needs to render and run. Paths are relative to
