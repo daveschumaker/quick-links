@@ -181,6 +181,26 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   background: #0c1f14;
   text-shadow: var(--bloom);
 }
+/* Warning state — yellow triangle overlay on the Export button when
+   it's been too long since the last backup and links have changed. */
+.page-header .header-btn .header-btn-warn-icon {
+  display: none;
+  width: 12px;
+  height: 12px;
+  margin-left: 6px;
+  color: #e5c07b;
+  vertical-align: -2px;
+  filter: drop-shadow(0 0 4px rgba(229, 192, 123, 0.55));
+}
+.page-header .header-btn.is-warn .header-btn-warn-icon {
+  display: inline-block;
+}
+.page-header .header-btn.is-warn {
+  border-color: rgba(229, 192, 123, 0.45);
+}
+.page-header .header-btn.is-warn:hover {
+  border-color: rgba(229, 192, 123, 0.7);
+}
 
 /* ---- Search Container ---- */
 .search-container { position: relative; }
@@ -346,8 +366,6 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 
 /* Favicons + letter avatars (shared) */
 .favicon {
-  width: 32px;
-  height: 32px;
   border-radius: 6px;
   object-fit: cover;
   flex-shrink: 0;
@@ -438,6 +456,9 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   flex-wrap: wrap;
 }
 .sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.08em;
@@ -450,6 +471,7 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   transition: color 0.15s, border-color 0.15s, background 0.15s;
   cursor: pointer;
 }
+.sort-btn svg { flex-shrink: 0; }
 .sort-btn:hover {
   color: var(--green);
   border-color: var(--green-dim);
@@ -488,6 +510,7 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   letter-spacing: 0.02em;
 }
 .tag-badge {
+  display: inline-block;
   font-size: 10px;
   font-weight: 500;
   color: var(--green-soft);
@@ -497,8 +520,9 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   padding: 1px 5px;
   margin-left: 5px;
   letter-spacing: 0.02em;
-  vertical-align: middle;
+  vertical-align: 1px;
   white-space: nowrap;
+  line-height: 1.4;
 }
 .param-preview {
   font-family: var(--font-mono);
@@ -535,7 +559,7 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 .form-row {
   margin-bottom: 18px;
 }
-.toggle-label {
+.form-group .toggle-label {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -543,6 +567,9 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   font-family: var(--font-mono);
   font-size: 13px;
   color: var(--text);
+  text-transform: none;
+  letter-spacing: 0;
+  margin-bottom: 0;
 }
 .toggle-label input[type="checkbox"] {
   width: 18px;
@@ -823,9 +850,6 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
               padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
               box-shadow 0.15s, color 0.15s, background 0.2s, transform 0.12s;
 }
-body.footer-expanded .fab {
-  bottom: calc(90px + var(--safe-bottom));
-}
 .fab svg {
   width: 22px;
   height: 22px;
@@ -978,6 +1002,22 @@ body.footer-expanded .fab {
   text-shadow: var(--bloom);
   margin-bottom: 8px;
 }
+.form-group label.required::after {
+  content: ' *';
+  color: var(--danger);
+  text-shadow: none;
+  margin-left: 2px;
+}
+.char-counter {
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  text-align: right;
+}
+.char-counter.warn { color: #e5c07b; }
+.char-counter.over { color: var(--danger); }
 .form-group input,
 .form-group textarea {
   width: 100%;
@@ -1000,6 +1040,24 @@ body.footer-expanded .fab {
   resize: vertical;
   min-height: 60px;
   line-height: 1.5;
+}
+.select-input {
+  width: 100%;
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  background: var(--bg-1);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  appearance: none;
+  cursor: pointer;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.select-input:focus {
+  border-color: var(--green-dim);
+  box-shadow: 0 0 0 1px rgba(67, 240, 138, 0.2);
 }
 .form-group input.field-error,
 .form-group textarea.field-error {
@@ -1367,37 +1425,29 @@ body.footer-expanded .fab {
   text-overflow: ellipsis;
 }
 
-/* ---- Export Backup Warning ---- */
-.export-warning {
-  max-width: var(--max-width);
-  margin: 0 auto;
-  padding: 6px 18px 8px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  color: var(--text-dim);
+/* In-modal backup reminder shown at the top of the Export modal when
+   the header-button warning was active at the moment of opening. */
+.export-warning-banner {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(229, 192, 123, 0.06);
+  border: 1px solid rgba(229, 192, 123, 0.25);
+  font-family: var(--font-serif);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
 }
-.export-warning-icon {
-  width: 14px;
-  height: 14px;
+.export-warning-banner-icon {
+  width: 16px;
+  height: 16px;
   color: #e5c07b;
   flex-shrink: 0;
+  margin-top: 2px;
 }
-.export-warning-btn {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--green);
-  background: none;
-  border: none;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-  padding: 0;
-}
-.export-warning-btn:hover { color: var(--green-soft); }
 
 /* ---- Export Modal ---- */
 .export-modal { max-height: 85dvh; }

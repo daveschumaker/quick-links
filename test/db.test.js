@@ -169,7 +169,8 @@ describe('db — merge import', () => {
 
     const result = await db.importDataMerge(shareData);
     expect(result.added).toBe(2);
-    expect(result.skipped).toBe(0);
+    expect(result.skippedDup).toBe(0);
+    expect(result.skippedMalformed).toBe(0);
 
     const all = await db.getAllLinks();
     expect(all).toHaveLength(3);
@@ -189,7 +190,7 @@ describe('db — merge import', () => {
 
     const result = await db.importDataMerge(shareData);
     expect(result.added).toBe(1);
-    expect(result.skipped).toBe(1);
+    expect(result.skippedDup).toBe(1);
 
     const all = await db.getAllLinks();
     expect(all).toHaveLength(2);
@@ -231,5 +232,101 @@ describe('db — settings', () => {
     await db.setSetting('testKey', 42);
     const updated = await db.getSetting('testKey');
     expect(updated).toBe(42);
+  });
+});
+
+describe('db — import safety', () => {
+  it('skips records with javascript: URLs', async () => {
+    const data = {
+      version: 1,
+      type: 'share',
+      links: [
+        { title: 'Evil', url: 'javascript:alert(1)', keywords: [] },
+        { title: 'Safe', url: 'https://safe.com', keywords: [] },
+      ],
+    };
+    const result = await db.importDataMerge(data);
+    expect(result.added).toBe(1);
+    expect(result.skippedMalformed).toBe(1);
+    const all = await db.getAllLinks();
+    expect(all).toHaveLength(1);
+    expect(all[0].title).toBe('Safe');
+  });
+
+  it('skips records with data: URLs', async () => {
+    const data = {
+      version: 1,
+      type: 'share',
+      links: [
+        { title: 'Data', url: 'data:text/html,<h1>hi</h1>', keywords: [] },
+      ],
+    };
+    const result = await db.importDataMerge(data);
+    expect(result.added).toBe(0);
+    expect(result.skippedMalformed).toBe(1);
+  });
+
+  it('skips records with file: URLs', async () => {
+    const data = {
+      version: 1,
+      type: 'share',
+      links: [
+        { title: 'File', url: 'file:///etc/passwd', keywords: [] },
+      ],
+    };
+    const result = await db.importDataMerge(data);
+    expect(result.added).toBe(0);
+    expect(result.skippedMalformed).toBe(1);
+  });
+
+  it('skips oversized favicon and keeps the link', async () => {
+    // Build a base64 string longer than MAX_FAVICON_B64_LEN (28 KB)
+    const hugeB64 = 'data:image/png;base64,' + 'A'.repeat(30 * 1024);
+    const data = {
+      version: 1,
+      type: 'share',
+      links: [
+        { title: 'Big Icon', url: 'https://bigicon.com', keywords: [], faviconBase64: hugeB64 },
+      ],
+    };
+    const result = await db.importDataMerge(data);
+    expect(result.added).toBe(1);
+    expect(result.skippedMalformed).toBe(0);
+    const all = await db.getAllLinks();
+    expect(all[0].favicon).toBeNull();
+  });
+
+  it('skips SVG favicon (disallowed MIME)', async () => {
+    const svgB64 = 'data:image/svg+xml;base64,PHN2Zy8+';
+    const data = {
+      version: 1,
+      type: 'share',
+      links: [
+        { title: 'SVG Icon', url: 'https://svgicon.com', keywords: [], faviconBase64: svgB64 },
+      ],
+    };
+    const result = await db.importDataMerge(data);
+    expect(result.added).toBe(1);
+    expect(result.skippedMalformed).toBe(0);
+    const all = await db.getAllLinks();
+    expect(all[0].favicon).toBeNull();
+  });
+
+  it('importData (replace) also skips malformed records', async () => {
+    const data = {
+      version: 1,
+      type: 'backup',
+      links: [
+        { title: 'OK', url: 'https://ok.com', keywords: [] },
+        { title: 'Bad', url: 'javascript:alert(1)', keywords: [] },
+      ],
+      visits: [],
+    };
+    const result = await db.importData(data);
+    expect(result.added).toBe(1);
+    expect(result.skippedMalformed).toBe(1);
+    const all = await db.getAllLinks();
+    expect(all).toHaveLength(1);
+    expect(all[0].title).toBe('OK');
   });
 });

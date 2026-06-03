@@ -289,7 +289,7 @@ export function renderApp(root) {
     <span class="hud-status">v1.0</span>
     <div class="header-actions">
       <button class="header-btn" id="btn-import">import</button>
-      <button class="header-btn" id="btn-export">export</button>
+      <button class="header-btn" id="btn-export">export<svg class="header-btn-warn-icon" aria-hidden="true"><use href="#icon-alert-triangle"/></svg></button>
       <input type="file" id="import-file" accept=".json" class="hidden">
     </div>
   `;
@@ -338,10 +338,6 @@ export function renderApp(root) {
       <span class="footer-sep">//</span>
       <span class="footer-note">local-first &middot; stored privately in your browser</span>
     </div>
-    <div class="export-warning" id="export-warning" style="display:none">
-      <svg class="export-warning-icon"><use href="#icon-hide"/></svg>
-      <span>It's been a while since your last backup &mdash; <button class="export-warning-btn" id="btn-export-warn">export now</button></span>
-    </div>
   `;
 
   root.appendChild(header);
@@ -376,7 +372,7 @@ export function renderApp(root) {
   // Footer buttons
   footer.querySelector('#btn-settings').addEventListener('click', openSettingsModal);
   footer.querySelector('#btn-about').addEventListener('click', openAboutModal);
-  footer.querySelector('#btn-export-warn').addEventListener('click', onExport);
+
 
   // Focus on desktop
   const isMobile = window.matchMedia('(hover: none)').matches;
@@ -581,8 +577,8 @@ function renderSearchResults() {
           ${paramHint}
         </div>
         <div class="actions">
-          <button class="action-btn" data-share-id="${link.id}" aria-label="Share" title="Share">
-            <svg><use href="#icon-share"/></svg>
+          <button class="action-btn" data-share-id="${link.id}" aria-label="Copy" title="Copy">
+            <svg><use href="#icon-copy"/></svg>
           </button>
           <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
             <svg><use href="#icon-edit"/></svg>
@@ -718,6 +714,18 @@ async function openLink(link, queryParam = null) {
   if (link.searchParam && queryParam) {
     url = url.replace('{query}', encodeURIComponent(queryParam));
   }
+  // Defense-in-depth: reject dangerous schemes even if a record slipped
+  // through validation in some future write path.
+  try {
+    const scheme = new URL(url).protocol;
+    if (scheme !== 'http:' && scheme !== 'https:') {
+      showToast('Blocked unsafe URL scheme.', 'error');
+      return;
+    }
+  } catch {
+    showToast('Invalid URL.', 'error');
+    return;
+  }
   inputEl.value = ''; inputEl.dispatchEvent(new Event('input'));
   clearEl.classList.remove('visible');
   await db.recordVisit(link.id, (link.searchParam && queryParam) ? queryParam : null);
@@ -730,6 +738,14 @@ async function openLink(link, queryParam = null) {
 
 export async function renderPanels() {
   if (searchActive) return; // Don't overwrite search results
+
+  // Stamp install time on first ever boot so the backup warning has a
+  // baseline to compare against and doesn't fire on day 1.
+  const installed = await db.getSetting('installedAt', null);
+  if (installed === null) {
+    await db.setSetting('installedAt', Date.now());
+  }
+
   const links = search.getCache();
   updateExportWarning();
   const [limitRecent, limitMostVisited] = await Promise.all([
@@ -910,14 +926,14 @@ async function renderAllLinksTabBody() {
         <button class="action-btn star-btn${link.favorite ? ' favorited' : ''}" data-panel-star-id="${link.id}" aria-label="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${link.favorite ? 'Remove from favorites' : 'Add to favorites'}">
           <svg class="icon-star"><use href="#icon-star"/></svg>
         </button>
-        ${faviconHTML(link, 28)}
+        ${faviconHTML(link, 32)}
         <div class="info">
           <div class="title">${link.searchParam ? '<svg class="title-search-icon" aria-hidden="true"><use href="#icon-search"/></svg>' : ''}${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
           <div class="url-hint">${esc(domain)}${badge}${last}</div>
         </div>
         <div class="actions">
-          <button class="action-btn" data-panel-share-id="${link.id}" aria-label="Share" title="Share">
-            <svg><use href="#icon-share"/></svg>
+          <button class="action-btn" data-panel-share-id="${link.id}" aria-label="Copy" title="Copy">
+            <svg><use href="#icon-copy"/></svg>
           </button>
           <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
             <svg><use href="#icon-edit"/></svg>
@@ -940,14 +956,14 @@ function buildPanelItem(link, showHide = false, visitCount = null, queryParam = 
       <button class="action-btn star-btn${link.favorite || isQuery ? ' favorited' : ''}" data-panel-star-id="${link.id}"${isQuery ? ` data-query="${esc(queryParam)}"` : ''} aria-label="Favorite" title="Favorite">
         <svg class="icon-star"><use href="#icon-star"/></svg>
       </button>
-      ${faviconHTML(link, 28)}
+      ${faviconHTML(link, 32)}
       <div class="info">
         <div class="title">${link.searchParam ? '<svg class="title-search-icon" aria-hidden="true"><use href="#icon-search"/></svg>' : ''}${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${queryDisplay}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
         <div class="url-hint">${esc(domain)}${visitBadge}</div>
       </div>
       <div class="actions">
-        <button class="action-btn" data-panel-share-id="${link.id}" aria-label="Share" title="Share">
-          <svg><use href="#icon-share"/></svg>
+        <button class="action-btn" data-panel-share-id="${link.id}" aria-label="Copy" title="Copy">
+          <svg><use href="#icon-copy"/></svg>
         </button>
         <button class="action-btn" data-edit-id="${link.id}" aria-label="Edit" title="Edit">
           <svg><use href="#icon-edit"/></svg>
@@ -1067,22 +1083,23 @@ async function openModal(linkId, prefillTitle = '') {
       ${isEdit ? `<div class="modal-meta">Added ${formatDate(link.createdAt)}${link.updatedAt !== link.createdAt ? ` · Edited ${formatDate(link.updatedAt)}` : ''}</div>` : ''}
 
       <div class="form-group">
-        <label for="field-title">Title</label>
+        <label for="field-title" class="required">Title</label>
         <input type="text" id="field-title" value="${isEdit ? esc(link.title) : esc(prefillTitle)}" placeholder="e.g. GitHub">
       </div>
 
       <div class="form-group">
         <label for="field-desc">Description</label>
-        <textarea id="field-desc" placeholder="Short description (optional)">${isEdit ? esc(link.description) : ''}</textarea>
+        <textarea id="field-desc" maxlength="140" placeholder="Short description (optional)">${isEdit ? esc(link.description) : ''}</textarea>
+        <div class="char-counter" id="desc-counter" aria-live="polite"></div>
       </div>
 
       <div class="form-group">
-        <label for="field-url">URL</label>
+        <label for="field-url" class="required">URL</label>
         <input type="url" id="field-url" value="${isEdit ? esc(link.url) : ''}" placeholder="https://example.com">
       </div>
 
       <div class="form-group">
-        <label for="field-keywords">Keywords (comma separated)</label>
+        <label for="field-keywords" class="required">Keywords (comma separated)</label>
         <input type="text" id="field-keywords" value="${isEdit ? esc(link.keywords.join(', ')) : ''}" placeholder="git, hosting, code">
       </div>
 
@@ -1148,6 +1165,18 @@ async function openModal(linkId, prefillTitle = '') {
   const clearError = (el) => { el.classList.remove('field-error'); };
   titleInput.addEventListener('input', () => clearError(titleInput));
   urlInput.addEventListener('input', () => clearError(urlInput));
+  kwInput.addEventListener('input', () => clearError(kwInput));
+
+  const descCounter = overlay.querySelector('#desc-counter');
+  const DESC_LIMIT = 140;
+  const updateDescCounter = () => {
+    const n = descInput.value.length;
+    descCounter.textContent = `${n} / ${DESC_LIMIT}`;
+    descCounter.classList.toggle('warn', n >= DESC_LIMIT - 20 && n < DESC_LIMIT);
+    descCounter.classList.toggle('over', n >= DESC_LIMIT);
+  };
+  descInput.addEventListener('input', updateDescCounter);
+  updateDescCounter();
 
   // Toggle search param hint
   searchParamInput.addEventListener('change', () => {
@@ -1204,6 +1233,20 @@ async function openModal(linkId, prefillTitle = '') {
     } else if (!/^https?:\/\/.+/i.test(url)) {
       urlInput.classList.add('field-error');
       showToast('URL must start with http:// or https://', 'error');
+      valid = false;
+    } else if (searchParamInput.checked && !url.includes('{query}')) {
+      urlInput.classList.add('field-error');
+      showToast('URL must contain {query} where the search term goes.', 'error');
+      valid = false;
+    }
+    if (db.normalizeKeywords(kwInput.value).length === 0) {
+      kwInput.classList.add('field-error');
+      showToast('At least one keyword is required.', 'error');
+      valid = false;
+    }
+    if (descInput.value.length > DESC_LIMIT) {
+      descInput.classList.add('field-error');
+      showToast(`Description must be ${DESC_LIMIT} characters or fewer.`, 'error');
       valid = false;
     }
     if (!valid) return;
@@ -1284,10 +1327,11 @@ async function openModal(linkId, prefillTitle = '') {
 // ---- Settings Modal ----
 
 async function openSettingsModal() {
-  const [limitRecent, limitMostVisited, scanEnabled] = await Promise.all([
+  const [limitRecent, limitMostVisited, scanEnabled, backupReminderDays] = await Promise.all([
     db.getSetting('limitRecent', 10),
     db.getSetting('limitMostVisited', 10),
     db.getSetting('scanEnabled', true),
+    db.getSetting('backupReminderDays', EXPORT_WARN_DEFAULT_DAYS),
   ]);
 
   const overlay = document.createElement('div');
@@ -1324,6 +1368,16 @@ async function openSettingsModal() {
         </label>
       </div>
 
+      <div class="form-group">
+        <label>Backup reminder</label>
+        <select id="field-backup-interval" class="select-input">
+          <option value="0"${backupReminderDays === 0 ? ' selected' : ''}>Off (muted)</option>
+          <option value="7"${backupReminderDays === 7 ? ' selected' : ''}>Every 7 days</option>
+          <option value="14"${backupReminderDays === 14 ? ' selected' : ''}>Every 14 days</option>
+          <option value="30"${backupReminderDays === 30 ? ' selected' : ''}>Every 30 days</option>
+        </select>
+      </div>
+
       <div class="modal-footer">
         <span></span>
         <button class="btn-save" id="settings-save">Save</button>
@@ -1354,6 +1408,7 @@ async function openSettingsModal() {
   const recentInput = overlay.querySelector('#field-limit-recent');
   const mostInput = overlay.querySelector('#field-limit-most-visited');
   const scanInput = overlay.querySelector('#field-scan');
+  const intervalInput = overlay.querySelector('#field-backup-interval');
 
   saveBtn.addEventListener('click', async () => {
     const recent = parseInt(recentInput.value, 10);
@@ -1366,8 +1421,10 @@ async function openSettingsModal() {
     await db.setSetting('limitRecent', recent);
     await db.setSetting('limitMostVisited', most);
     await db.setSetting('scanEnabled', scanInput.checked);
+    await db.setSetting('backupReminderDays', parseInt(intervalInput.value, 10));
     document.body.classList.toggle('no-scan', !scanInput.checked);
     await renderPanels();
+    await updateExportWarning();
     close();
     showToast('Settings saved');
   });
@@ -1439,6 +1496,15 @@ async function onExport() {
 
   const selectedIds = new Set(links.map(l => l.id)); // all selected by default
 
+  // Read the "is warning active right now?" signal BEFORE we snooze, so we
+  // can show the in-modal notice on this open.
+  const wasWarningActive = await isExportWarningActive();
+  // Snooze: opening the export modal counts as the user acknowledging the
+  // backup reminder, whether or not they actually download. Bumps both the
+  // snooze marker (lastExported) and clears the badge.
+  await db.setSetting('lastExported', Date.now());
+  await updateExportWarning();
+
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.innerHTML = `
@@ -1447,12 +1513,18 @@ async function onExport() {
         <div class="modal-title">Export</div>
         <button class="modal-close" aria-label="Close"><svg><use href="#icon-x"/></svg></button>
       </div>
+      ${wasWarningActive ? `
+      <div class="export-warning-banner">
+        <svg class="export-warning-banner-icon"><use href="#icon-alert-triangle"/></svg>
+        <span>It's been a while since your last backup. Export your links to keep a copy &mdash; browsers can clear IndexedDB storage without warning.</span>
+      </div>
+      ` : ''}
       <div class="export-filter-wrap">
         <svg class="export-filter-icon"><use href="#icon-search"/></svg>
         <input type="text" class="export-filter-input" id="export-filter" placeholder="Filter links... #tag" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       </div>
       <div class="export-toolbar">
-        <button class="sort-btn" id="export-toggle-all" title="Toggle all"><svg style="width:14px;height:14px"><use href="#icon-check-square"/></svg> Toggle all</button>
+        <button class="sort-btn" id="export-toggle-all" title="Toggle all"><svg style="width:14px;height:14px"><use href="#icon-check-square"/></svg>Toggle all</button>
         <span class="export-count" id="export-count"></span>
       </div>
       <div class="export-list" id="export-list"></div>
@@ -1585,10 +1657,8 @@ async function onExport() {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
 
-      if (isFullExport) {
-        await db.setSetting('lastExported', Date.now());
-        updateExportWarning();
-      }
+      await db.setSetting('lastExported', Date.now());
+      updateExportWarning();
       close();
       showToast(`Exported ${data.links.length} link(s)`);
     } catch (err) {
@@ -1607,6 +1677,24 @@ async function onImport(e) {
   const file = e.target.files[0];
   if (!file) return;
   e.target.value = '';
+
+  // Gate on .json extension / MIME and 50 MB file-size cap.
+  // Empty MIME is common for .json files on macOS, so the filename check
+  // is the primary gate.
+  const isJSON =
+    /\.json$/i.test(file.name) ||
+    file.type === 'application/json' ||
+    file.type === 'text/json' ||
+    file.type === '';
+  if (!isJSON) {
+    showToast('Only .json files can be imported.', 'error');
+    return;
+  }
+  const MAX_IMPORT_SIZE = 50 * 1024 * 1024; // 50 MB
+  if (file.size > MAX_IMPORT_SIZE) {
+    showToast('File too large. Maximum size is 50 MB.', 'error');
+    return;
+  }
 
   let data;
   try {
@@ -1648,7 +1736,7 @@ function openImportModal(data, isShare, existingCount) {
         <input type="text" class="export-filter-input" id="import-filter" placeholder="Filter links... #tag" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       </div>
       <div class="export-toolbar">
-        <button class="sort-btn" id="import-toggle-all" title="Toggle all"><svg style="width:14px;height:14px"><use href="#icon-check-square"/></svg> Toggle all</button>
+        <button class="sort-btn" id="import-toggle-all" title="Toggle all"><svg style="width:14px;height:14px"><use href="#icon-check-square"/></svg>Toggle all</button>
         <span class="export-count" id="import-count"></span>
       </div>
       <div class="export-list" id="import-list"></div>
@@ -1777,7 +1865,10 @@ function openImportModal(data, isShare, existingCount) {
       const result = await db.importDataMerge(filteredData);
       await search.invalidateCache();
       await renderPanels();
-      showToast(`Added ${result.added} link(s), skipped ${result.skipped} duplicate(s)`);
+      const parts = [`Added ${result.added} link(s)`];
+      if (result.skippedDup > 0) parts.push(`skipped ${result.skippedDup} duplicate(s)`);
+      if (result.skippedMalformed > 0) parts.push(`skipped ${result.skippedMalformed} malformed`);
+      showToast(parts.join(', '));
     } catch (err) {
       console.error('Merge import failed:', err);
       showToast('Import failed: ' + err.message, 'error');
@@ -1797,11 +1888,13 @@ function openImportModal(data, isShare, existingCount) {
     close();
     showToast(`Importing ${filteredLinks.length} link(s)…`, 'success', 10000);
     try {
-      await db.importData(filteredData);
+      const result = await db.importData(filteredData);
       await search.invalidateCache();
       await renderPanels();
       const count = search.getCache().length;
-      showToast(`Imported ${count} link(s)!`);
+      const parts = [`Imported ${count} link(s)`];
+      if (result.skippedMalformed > 0) parts.push(`${result.skippedMalformed} malformed record(s) dropped`);
+      showToast(parts.join(', '));
     } catch (err) {
       console.error('Import failed:', err);
       showToast('Import failed: ' + err.message, 'error');
@@ -1816,25 +1909,54 @@ function openImportModal(data, isShare, existingCount) {
 
 // ---- Export Backup Warning ----
 
-const EXPORT_WARN_DAYS = 7;
+const EXPORT_WARN_DEFAULT_DAYS = 7;
+// Sentinel used by the Settings UI to mean "muted / never warn"
+const EXPORT_WARN_MUTED = 0;
 
 export async function updateExportWarning() {
-  const el = document.getElementById('export-warning');
-  if (!el) return;
+  const btn = document.getElementById('btn-export');
+  if (!btn) return;
+
+  const intervalDays = await db.getSetting('backupReminderDays', EXPORT_WARN_DEFAULT_DAYS);
   const links = search.getCache();
-  if (links.length === 0) {
-    el.style.display = 'none';
-    document.body.classList.remove('footer-expanded');
+
+  // Muted, or no links at all → never warn
+  if (intervalDays === EXPORT_WARN_MUTED || links.length === 0) {
+    btn.classList.remove('is-warn');
     return;
   }
-  const lastExported = await db.getSetting('lastExported', null);
-  if (lastExported === null || (Date.now() - lastExported) > EXPORT_WARN_DAYS * 86400000) {
-    el.style.display = '';
-    document.body.classList.add('footer-expanded');
-  } else {
-    el.style.display = 'none';
-    document.body.classList.remove('footer-expanded');
+
+  // Use lastExported as the "snooze marker". It's bumped on actual exports AND
+  // when the user opens the Export modal (whether or not they download). On
+  // first run we treat the install date as the snooze marker so new users
+  // aren't warned immediately.
+  let snoozeMarker = await db.getSetting('lastExported', null);
+  if (snoozeMarker === null) {
+    snoozeMarker = await db.getSetting('installedAt', null);
+    if (snoozeMarker === null) {
+      snoozeMarker = Date.now();
+      await db.setSetting('installedAt', snoozeMarker);
+    }
   }
+
+  const intervalMs = intervalDays * 86400000;
+  const intervalElapsed = (Date.now() - snoozeMarker) > intervalMs;
+
+  const lastModifiedAt = await db.getSetting('lastModifiedAt', null);
+  const modifiedSinceSnooze = lastModifiedAt !== null && lastModifiedAt > snoozeMarker;
+
+  if (intervalElapsed && modifiedSinceSnooze) {
+    btn.classList.add('is-warn');
+  } else {
+    btn.classList.remove('is-warn');
+  }
+}
+
+// Exported so onExport() can read it before bumping lastExported (the bump
+// would otherwise erase the "are we warning right now?" signal).
+export async function isExportWarningActive() {
+  const btn = document.getElementById('btn-export');
+  return !!btn?.classList.contains('is-warn');
 }
 
 // ---- Helpers ----

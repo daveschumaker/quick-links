@@ -68,6 +68,23 @@ function promisify(req) {
   });
 }
 
+// ---- Import safety caps ----
+// No per-file count cap is enforced — per-record sanitization and the
+// favicon size cap bound the worst case, and a count cap would be arbitrary.
+// File-size is gated upstream in ui.js's onImport handler.
+const MAX_TITLE_LEN        = 500;
+const MAX_DESC_LEN         = 140;
+const MAX_URL_LEN          = 2048;
+const MAX_KEYWORDS         = 32;
+const MAX_KEYWORD_LEN      = 64;
+const MAX_TAGS             = 32;
+const MAX_TAG_LEN          = 64;
+// 28 KB base64 caps the decoded binary at ~20 KB (base64 inflates ~33%,
+// plus the "data:image/...;base64," prefix needs a small buffer).
+const MAX_FAVICON_B64_LEN  = 28 * 1024;
+const ALLOWED_URL_SCHEMES  = new Set(['http:', 'https:']);
+const ALLOWED_FAVICON_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
 // ---- Normalize keywords ----
 
 export function normalizeKeywords(raw) {
@@ -142,6 +159,7 @@ export async function addLink({ title, description, url, keywords, tags, favicon
     updatedAt: Date.now(),
   };
   await promisify(store.add(link));
+  await setSetting('lastModifiedAt', Date.now());
   return link;
 }
 
@@ -168,6 +186,7 @@ export async function updateLink(id, changes) {
     updated.tags = normalizeTags(changes.tags);
   }
   await promisify(store.put(updated));
+  await setSetting('lastModifiedAt', Date.now());
   return updated;
 }
 
@@ -175,6 +194,7 @@ export async function addLinkDirect(link) {
   // Restore a link as-is (for undo delete)
   const store = await txn('links', 'readwrite');
   await promisify(store.put(link));
+  await setSetting('lastModifiedAt', Date.now());
   return link;
 }
 
@@ -219,6 +239,7 @@ export async function deleteLink(id) {
     tx2.oncomplete = resolve;
     tx2.onerror = () => reject(tx2.error);
   });
+  await setSetting('lastModifiedAt', Date.now());
 }
 
 export async function getLink(id) {
@@ -418,6 +439,74 @@ export async function isPinned(linkId, queryParam) {
 
 // ---- Import / Export ----
 
+function isValidImportURL(raw) {
+  if (typeof raw !== 'string') return false;
+  if (raw.length === 0 || raw.length > MAX_URL_LEN) return false;
+  // Reject embedded NUL / control chars
+  if (/[\x00-\x1f]/.test(raw)) return false;
+  try {
+    const u = new URL(raw);
+    return ALLOWED_URL_SCHEMES.has(u.protocol);
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeFaviconB64(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  if (raw.length > MAX_FAVICON_B64_LEN) return null;
+  const match = raw.match(/^data:(image\/[a-z+]+);base64,/);
+  if (!match) return null;
+  if (!ALLOWED_FAVICON_MIME.has(match[1])) return null;
+  return raw;
+}
+
+function sanitizeImportRecord(link) {
+  if (!link || typeof link !== 'object') return null;
+  const url = typeof link.url === 'string' ? link.url.trim() : '';
+  if (!isValidImportURL(url)) return null;
+
+  let title = typeof link.title === 'string' ? link.title.trim() : '';
+  if (title.length > MAX_TITLE_LEN) title = title.slice(0, MAX_TITLE_LEN);
+
+  let description = typeof link.description === 'string' ? link.description.trim() : '';
+  if (description.length > MAX_DESC_LEN) description = description.slice(0, MAX_DESC_LEN);
+
+  const rawKeywords = normalizeKeywords(link.keywords);
+  const keywords = rawKeywords.slice(0, MAX_KEYWORDS).map(k => k.slice(0, MAX_KEYWORD_LEN));
+
+  const rawTags = normalizeTags(link.tags);
+  const tags = rawTags.slice(0, MAX_TAGS).map(t => t.slice(0, MAX_TAG_LEN));
+
+  const favicon = sanitizeFaviconB64(link.faviconBase64);
+
+  const now = Date.now();
+  const validId = typeof link.id === 'string' && link.id.length > 0 && link.id.length <= 128;
+  const validTs = (n) => (Number.isFinite(n) && n >= 0 ? n : now);
+
+  return {
+    id: validId ? link.id : crypto.randomUUID(),
+    title,
+    description,
+    url,
+    keywords,
+    tags,
+    favicon,
+    favorite: link.favorite === true,
+    searchParam: link.searchParam === true,
+    createdAt: validTs(link.createdAt),
+    updatedAt: validTs(link.updatedAt),
+  };
+}
+
+function sanitizeImportedVisit(v, validLinkIds) {
+  if (!v || typeof v !== 'object') return null;
+  if (typeof v.linkId !== 'string' || !validLinkIds.has(v.linkId)) return null;
+  const now = Date.now();
+  const visitedAt = Number.isFinite(v.visitedAt) && v.visitedAt >= 0 ? v.visitedAt : now;
+  return { id: crypto.randomUUID(), linkId: v.linkId, visitedAt };
+}
+
 function blobToBase64(blob) {
   return new Promise((resolve) => {
     if (!blob) { resolve(null); return; }
@@ -498,22 +587,21 @@ export async function importData(data) {
   await clearStore(db, 'links');
   await clearStore(db, 'visits');
 
+  // Sanitize records — skip malformed ones
+  const records = [];
+  let skippedMalformed = 0;
+  for (const link of data.links) {
+    const rec = sanitizeImportRecord(link);
+    if (!rec) { skippedMalformed++; continue; }
+    records.push({
+      ...rec,
+      favicon: base64ToBlob(rec.favicon),
+    });
+  }
+
   // Import links
   const linkStore = db.transaction('links', 'readwrite').objectStore('links');
-  for (const link of data.links) {
-    const record = {
-      id: link.id || crypto.randomUUID(),
-      title: link.title || '',
-      description: link.description || '',
-      url: link.url || '',
-      keywords: normalizeKeywords(link.keywords),
-      tags: normalizeTags(link.tags),
-      favicon: base64ToBlob(link.faviconBase64),
-      favorite: link.favorite || false,
-    searchParam: link.searchParam || false,
-      createdAt: link.createdAt || Date.now(),
-      updatedAt: link.updatedAt || Date.now(),
-    };
+  for (const record of records) {
     linkStore.put(record);
   }
   await new Promise((res, rej) => {
@@ -522,20 +610,26 @@ export async function importData(data) {
     tx.onerror = rej;
   });
 
-  // Import visits
-  const visitStore = db.transaction('visits', 'readwrite').objectStore('visits');
-  for (const v of data.visits || []) {
-    visitStore.put({
-      id: crypto.randomUUID(),
-      linkId: v.linkId,
-      visitedAt: v.visitedAt,
-    });
+  // Import visits — only those referencing a link we actually kept, with
+  // validated timestamps and freshly minted ids.
+  const validLinkIds = new Set(records.map(r => r.id));
+  let skippedVisits = 0;
+  const sanitizedVisits = [];
+  for (const v of (Array.isArray(data.visits) ? data.visits : [])) {
+    const sv = sanitizeImportedVisit(v, validLinkIds);
+    if (!sv) { skippedVisits++; continue; }
+    sanitizedVisits.push(sv);
   }
+  const visitStore = db.transaction('visits', 'readwrite').objectStore('visits');
+  for (const sv of sanitizedVisits) visitStore.put(sv);
   await new Promise((res, rej) => {
     const tx = visitStore.transaction;
     tx.oncomplete = res;
     tx.onerror = rej;
   });
+  await setSetting('lastModifiedAt', Date.now());
+
+  return { added: records.length, skippedMalformed, skippedVisits };
 }
 
 export async function importDataMerge(data) {
@@ -554,33 +648,30 @@ export async function importDataMerge(data) {
   // Pre-build records and decide skip vs add up-front. This keeps the
   // IndexedDB transaction tight — once it's opened we only do .add() calls.
   const recordsToAdd = [];
-  let skipped = 0;
+  let skippedDup = 0;
+  let skippedMalformed = 0;
   const now = Date.now();
   for (const link of data.links) {
-    const url = link.url || '';
-    const norm = normalizeURLForCompare(url);
+    const rec = sanitizeImportRecord(link);
+    if (!rec) { skippedMalformed++; continue; }
+
+    const norm = normalizeURLForCompare(rec.url);
     if (!norm || existingNorm.has(norm) || importedNorm.has(norm)) {
-      skipped++;
+      skippedDup++;
       continue;
     }
     importedNorm.add(norm);
     recordsToAdd.push({
+      ...rec,
       id: crypto.randomUUID(),
-      title: link.title || '',
-      description: link.description || '',
-      url,
-      keywords: normalizeKeywords(link.keywords),
-      tags: normalizeTags(link.tags),
-      favicon: base64ToBlob(link.faviconBase64),
-      favorite: link.favorite || false,
-      searchParam: link.searchParam || false,
+      favicon: base64ToBlob(rec.favicon),
       createdAt: now,
       updatedAt: now,
     });
   }
 
   if (recordsToAdd.length === 0) {
-    return { added: 0, skipped };
+    return { added: 0, skippedDup, skippedMalformed };
   }
 
   // Single readwrite transaction for all the adds. We do NOT await each
@@ -597,8 +688,9 @@ export async function importDataMerge(data) {
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error || new Error('Import transaction aborted'));
   });
+  await setSetting('lastModifiedAt', Date.now());
 
-  return { added: recordsToAdd.length, skipped };
+  return { added: recordsToAdd.length, skippedDup, skippedMalformed };
 }
 
 async function clearStore(db, storeName) {
