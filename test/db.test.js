@@ -119,7 +119,7 @@ describe('db — full export/import', () => {
     await db.recordVisit(l2.id);
 
     const exported = await db.exportData();
-    expect(exported.version).toBe(1);
+    expect(exported.version).toBe(2);
     expect(exported.type).toBe('backup');
     expect(exported.links).toHaveLength(2);
     expect(exported.visits).toHaveLength(2);
@@ -145,7 +145,7 @@ describe('db — partial export', () => {
     await db.addLink({ title: 'C', url: 'https://c.com', keywords: '' });
 
     const exported = await db.exportLinks([l1.id]);
-    expect(exported.version).toBe(1);
+    expect(exported.version).toBe(2);
     expect(exported.type).toBe('share');
     expect(exported.links).toHaveLength(1);
     expect(exported.links[0].title).toBe('A');
@@ -219,8 +219,17 @@ describe('db — merge import', () => {
 
   it('rejects invalid format', async () => {
     await expect(db.importDataMerge(null)).rejects.toThrow();
-    await expect(db.importDataMerge({ version: 2, links: [] })).rejects.toThrow();
-    await expect(db.importDataMerge({ version: 1 })).rejects.toThrow();
+    // Out-of-range schema versions are rejected; in-range (1, 2) are accepted.
+    await expect(db.importDataMerge({ version: 3, links: [] })).rejects.toThrow();
+    await expect(db.importDataMerge({ version: 0, links: [] })).rejects.toThrow();
+    await expect(db.importDataMerge({ version: 1 })).rejects.toThrow(); // missing links array
+  });
+
+  it('accepts v1 and v2 schema versions', async () => {
+    const r1 = await db.importDataMerge({ version: 1, links: [{ id: 'v1a', title: 'V1', url: 'https://v1.example.com', keywords: ['v1'] }] });
+    expect(r1.added).toBe(1);
+    const r2 = await db.importDataMerge({ version: 2, links: [{ id: 'v2a', title: 'V2', url: 'https://v2.example.com', keywords: ['v2'] }] });
+    expect(r2.added).toBe(1);
   });
 });
 

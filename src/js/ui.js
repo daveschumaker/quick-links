@@ -660,7 +660,7 @@ async function confirmDelete(linkId) {
     exitSearch();
     showUndoToast(`Deleted "${link.title}"`, async () => {
       try {
-        const restored = await db.addLinkDirect(link);
+        await db.addLinkDirect(link);
         for (const v of visits) {
           await db.recordVisit(linkId, v.queryParam);
         }
@@ -1029,7 +1029,7 @@ function attachPanelEvents(container, links) {
   });
 }
 
-async function toggleFavoritePanel(linkId, btnEl, queryParam = null) {
+async function toggleFavoritePanel(linkId, _btnEl, queryParam = null) {
   try {
     if (queryParam) {
       // Toggle pinned query
@@ -1084,7 +1084,7 @@ async function openModal(linkId, prefillTitle = '') {
 
       <div class="form-group">
         <label for="field-title" class="required">Title</label>
-        <input type="text" id="field-title" value="${isEdit ? esc(link.title) : esc(prefillTitle)}" placeholder="e.g. GitHub">
+        <input type="text" id="field-title" maxlength="500" value="${isEdit ? esc(link.title) : esc(prefillTitle)}" placeholder="e.g. GitHub">
       </div>
 
       <div class="form-group">
@@ -1095,17 +1095,17 @@ async function openModal(linkId, prefillTitle = '') {
 
       <div class="form-group">
         <label for="field-url" class="required">URL</label>
-        <input type="url" id="field-url" value="${isEdit ? esc(link.url) : ''}" placeholder="https://example.com">
+        <input type="url" id="field-url" maxlength="2048" value="${isEdit ? esc(link.url) : ''}" placeholder="https://example.com">
       </div>
 
       <div class="form-group">
         <label for="field-keywords" class="required">Keywords (comma separated)</label>
-        <input type="text" id="field-keywords" value="${isEdit ? esc(link.keywords.join(', ')) : ''}" placeholder="git, hosting, code">
+        <input type="text" id="field-keywords" maxlength="1024" value="${isEdit ? esc(link.keywords.join(', ')) : ''}" placeholder="git, hosting, code">
       </div>
 
       <div class="form-group">
         <label for="field-tags">Tags (comma separated, no spaces)</label>
-        <input type="text" id="field-tags" value="${isEdit ? esc((link.tags || []).join(', ')) : ''}" placeholder="dev, social, work">
+        <input type="text" id="field-tags" maxlength="1024" value="${isEdit ? esc((link.tags || []).join(', ')) : ''}" placeholder="dev, social, work">
       </div>
 
       <div class="form-group form-row">
@@ -1242,6 +1242,19 @@ async function openModal(linkId, prefillTitle = '') {
     if (db.normalizeKeywords(kwInput.value).length === 0) {
       kwInput.classList.add('field-error');
       showToast('At least one keyword is required.', 'error');
+      valid = false;
+    }
+    // Belt-and-suspenders length caps (mirror the import-side limits).
+    // maxlength attrs gate normal typing/pasting; this catches paste-via-script
+    // and the rare browsers that don't enforce maxlength on programmatic input.
+    if (title.length > 500) {
+      titleInput.classList.add('field-error');
+      showToast('Title must be 500 characters or fewer.', 'error');
+      valid = false;
+    }
+    if (url.length > 2048) {
+      urlInput.classList.add('field-error');
+      showToast('URL must be 2048 characters or fewer.', 'error');
       valid = false;
     }
     if (descInput.value.length > DESC_LIMIT) {

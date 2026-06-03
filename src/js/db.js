@@ -191,7 +191,13 @@ export async function updateLink(id, changes) {
 }
 
 export async function addLinkDirect(link) {
-  // Restore a link as-is (for undo delete)
+  // Restore a link as-is (used by the undo-delete toast). The record was
+  // already validated by addLink/updateLink/importData when it first
+  // entered the DB, but we re-check the URL scheme here as a seam-level
+  // guard so any future caller can't smuggle in a hostile URL.
+  if (!link || typeof link !== 'object' || !isValidImportURL(link.url)) {
+    throw new Error('Invalid link record');
+  }
   const store = await txn('links', 'readwrite');
   await promisify(store.put(link));
   await setSetting('lastModifiedAt', Date.now());
@@ -439,6 +445,26 @@ export async function isPinned(linkId, queryParam) {
 
 // ---- Import / Export ----
 
+// Schema version for exported files. Bump when adding/removing fields or
+// changing semantics. Importer accepts any version between
+// MIN_SUPPORTED_VERSION and CURRENT_EXPORT_VERSION (inclusive). When a
+// future bump introduces breaking shape changes, add a per-version
+// migration in `migrateImportData` below.
+const CURRENT_EXPORT_VERSION = 2;
+const MIN_SUPPORTED_VERSION = 1;
+
+// Migrate an incoming export payload to the current schema shape. Today
+// v1 and v2 are field-compatible (sanitizeImportRecord ignores unknown
+// fields, so additive changes are absorbed automatically). Future
+// schema bumps add their transforms here, applied in order.
+function migrateImportData(data) {
+  if (!data || typeof data !== 'object') return data;
+  // Field-compatible upgrade: v1 → v2 is a no-op (no shape change).
+  // When a future version changes shape, branch on `data.version` here
+  // and produce a v_current payload.
+  return data;
+}
+
 function isValidImportURL(raw) {
   if (typeof raw !== 'string') return false;
   if (raw.length === 0 || raw.length > MAX_URL_LEN) return false;
@@ -544,7 +570,7 @@ export async function exportData() {
   })));
 
   return {
-    version: 1,
+    version: CURRENT_EXPORT_VERSION,
     type: 'backup',
     exportedAt: new Date().toISOString(),
     links: exportLinks,
@@ -571,7 +597,7 @@ export async function exportLinks(linkIds) {
   })));
 
   return {
-    version: 1,
+    version: CURRENT_EXPORT_VERSION,
     type: 'share',
     exportedAt: new Date().toISOString(),
     links: exportLinks,
@@ -579,7 +605,10 @@ export async function exportLinks(linkIds) {
 }
 
 export async function importData(data) {
-  if (!data || data.version !== 1) throw new Error('Invalid or unsupported export format');
+  if (!data || typeof data.version !== 'number' || data.version < MIN_SUPPORTED_VERSION || data.version > CURRENT_EXPORT_VERSION) {
+    throw new Error('Invalid or unsupported export format');
+  }
+  data = migrateImportData(data);
 
   const db = await openDB();
 
@@ -633,9 +662,10 @@ export async function importData(data) {
 }
 
 export async function importDataMerge(data) {
-  if (!data || data.version !== 1 || !Array.isArray(data.links)) {
+  if (!data || typeof data.version !== 'number' || data.version < MIN_SUPPORTED_VERSION || data.version > CURRENT_EXPORT_VERSION || !Array.isArray(data.links)) {
     throw new Error('Invalid or unsupported export format');
   }
+  data = migrateImportData(data);
 
   // Normalize existing URLs once so the dup check matches the rest of the app
   // (handles www./case/trailing-slash variants).
