@@ -14,7 +14,6 @@ function avatarColor(title) {
 let results = [];
 let selectedIndex = 0;
 let searchActive = false;
-let allLinksActive = false;
 let allLinksSort = 'createdAt'; // createdAt | lastVisited | visitCount | title
 let allLinksDir = 'desc';   // desc | asc
 let currentEditId = null;
@@ -24,6 +23,21 @@ let cropState = null;
 // ---- DOM refs (set during render) ----
 let inputEl, panelEl, fabEl, clearEl;
 let termCaret, caretMirror;
+let ghostHintEl;
+let caretCtrl;
+// True when we (not the user) appended the trailing space for a param hint;
+// lets us strip it back off when the user navigates away.
+let autoAppendedSpace = false;
+// Active home-panel tab: 'favorites' | 'recent' | 'mostVisited'. Loaded
+// from db.getSetting('homeTab') on first renderPanels and persisted on switch.
+let activeHomeTab = null;
+const HOME_TABS = [
+  { id: 'favorites',   label: 'Favorites' },
+  { id: 'recent',      label: 'Recent' },
+  { id: 'mostVisited', label: 'Most Visited' },
+  { id: 'tags',        label: 'Tags' },
+  { id: 'all',         label: 'All' },
+];
 
 // ---- Toast Notifications ----
 
@@ -102,6 +116,8 @@ function setupCaret(wrap, input) {
     const p = parseFloat(cs.paddingLeft) || 0;
     const textW = caretMirror.getBoundingClientRect().width;
     termCaret.style.transform = `translateX(${p + textW - input.scrollLeft}px)`;
+    // Keep the ghost hint glued to the caret on resize/scroll/font-load.
+    if (ghostHintEl?.classList.contains('visible')) showGhostHint();
   }
 
   const showCaret = () => { termCaret.classList.add('visible'); updateCaret(); };
@@ -293,7 +309,13 @@ export function renderApp(root) {
 
   // Terminal block caret
   const searchWrap = searchContainer.querySelector('.search-wrap');
-  const caretCtrl = setupCaret(searchWrap, inputEl);
+  caretCtrl = setupCaret(searchWrap, inputEl);
+
+  // Ghost hint shown next to caret when a searchParam row is selected
+  ghostHintEl = document.createElement('span');
+  ghostHintEl.className = 'search-ghost-hint';
+  ghostHintEl.textContent = '<search query>';
+  searchWrap.appendChild(ghostHintEl);
 
   // Panel area (reused for search results + home panels)
   panelEl = document.createElement('div');
@@ -310,8 +332,6 @@ export function renderApp(root) {
   footer.className = 'app-footer';
   footer.innerHTML = `
     <div class="footer-inner">
-      <button class="footer-link" id="btn-all">all</button>
-      <span class="footer-sep">//</span>
       <button class="footer-link" id="btn-settings">settings</button>
       <span class="footer-sep">//</span>
       <button class="footer-link" id="btn-about">about</button>
@@ -336,25 +356,24 @@ export function renderApp(root) {
   clearEl.addEventListener('click', onClearSearch);
   fabEl.addEventListener('click', () => openModal(null));
 
+  // Global Escape: close the topmost open modal overlay, if any. Per-modal
+  // handlers still run for input-specific cleanup; they're idempotent.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const overlays = document.querySelectorAll('.modal-overlay');
+    if (overlays.length === 0) return;
+    const top = overlays[overlays.length - 1];
+    const closeBtn = top.querySelector('.modal-close');
+    if (closeBtn) closeBtn.click(); else top.remove();
+  });
+
   // Import / Export
   const importFile = header.querySelector('#import-file');
   header.querySelector('#btn-export').addEventListener('click', onExport);
   header.querySelector('#btn-import').addEventListener('click', () => importFile.click());
   importFile.addEventListener('change', (e) => onImport(e));
 
-  // All Links & About
-  footer.querySelector('#btn-all').addEventListener('click', () => {
-    if (allLinksActive) {
-      exitAllLinks();
-    } else {
-      inputEl.value = '';
-      inputEl.dispatchEvent(new Event('input'));
-      clearEl.classList.remove('visible');
-      searchActive = false;
-      allLinksActive = true;
-      renderAllLinks();
-    }
-  });
+  // Footer buttons
   footer.querySelector('#btn-settings').addEventListener('click', openSettingsModal);
   footer.querySelector('#btn-about').addEventListener('click', openAboutModal);
   footer.querySelector('#btn-export-warn').addEventListener('click', onExport);
@@ -385,12 +404,65 @@ const debouncedSearch = search.debounce(performSearch, 150);
 function onSearchInput() {
   const val = inputEl.value;
   clearEl.classList.toggle('visible', val.length > 0);
+  // Any real typing means the user has taken over from any ghost hint;
+  // forget our auto-appended space so we don't trim something they typed.
+  autoAppendedSpace = false;
+  hideGhostHint();
   if (val.trim() === '') {
     exitSearch();
     return;
   }
-  allLinksActive = false;
   debouncedSearch(val);
+}
+
+// ---- Ghost hint (faint "<search query>" placeholder next to caret) ----
+
+function showGhostHint() {
+  if (!ghostHintEl || !inputEl) return;
+  const cs = getComputedStyle(inputEl);
+  caretMirror.style.font = cs.font;
+  caretMirror.style.letterSpacing = cs.letterSpacing;
+  caretMirror.textContent = inputEl.value;
+  const padLeft = parseFloat(cs.paddingLeft) || 0;
+  const caretW = parseFloat(getComputedStyle(termCaret).width) || 0;
+  const textW = caretMirror.getBoundingClientRect().width;
+  ghostHintEl.style.font = cs.font;
+  ghostHintEl.style.letterSpacing = cs.letterSpacing;
+  ghostHintEl.style.transform = `translate(${padLeft + textW + caretW + 4 - inputEl.scrollLeft}px, -50%)`;
+  ghostHintEl.classList.add('visible');
+}
+
+function hideGhostHint() {
+  if (ghostHintEl) ghostHintEl.classList.remove('visible');
+}
+
+function syncGhostHint() {
+  if (!searchActive || results.length === 0 || selectedIndex < 0) {
+    if (autoAppendedSpace && inputEl.value.endsWith(' ')) {
+      inputEl.value = inputEl.value.slice(0, -1);
+      caretCtrl?.updateCaret?.();
+    }
+    autoAppendedSpace = false;
+    hideGhostHint();
+    return;
+  }
+  const sel = results[selectedIndex];
+  const needsQuery = sel && sel.link.searchParam && !sel.queryParam;
+  if (needsQuery) {
+    if (!inputEl.value.endsWith(' ')) {
+      inputEl.value += ' ';
+      autoAppendedSpace = true;
+      caretCtrl?.updateCaret?.();
+    }
+    showGhostHint();
+  } else {
+    if (autoAppendedSpace && inputEl.value.endsWith(' ')) {
+      inputEl.value = inputEl.value.slice(0, -1);
+      caretCtrl?.updateCaret?.();
+    }
+    autoAppendedSpace = false;
+    hideGhostHint();
+  }
 }
 
 function onClearSearch() {
@@ -405,21 +477,21 @@ function performSearch(query) {
   selectedIndex = 0;
   searchActive = true;
   renderSearchResults();
+  // Don't auto-show hint on the *initial* result (user is still typing).
+  // syncGhostHint runs on Arrow navigation via updateSelected().
 }
 
 function exitSearch() {
   if (!searchActive) return;
   searchActive = false;
-  allLinksActive = false;
   results = [];
   selectedIndex = 0;
+  autoAppendedSpace = false;
+  hideGhostHint();
+  debouncedSearch.cancel?.();
   renderPanels();
 }
 
-function exitAllLinks() {
-  allLinksActive = false;
-  renderPanels();
-}
 
 function onSearchKeydown(e) {
   if (e.key === 'Escape') {
@@ -427,7 +499,6 @@ function onSearchKeydown(e) {
     clearEl.classList.remove('visible');
     inputEl.blur();
     exitSearch();
-    allLinksActive = false;
     renderPanels();
     return;
   }
@@ -504,7 +575,7 @@ function renderSearchResults() {
         </button>
         ${faviconHTML(link)}
         <div class="info">
-          <div class="title">${highlightMatch(link.title, inputEl.value)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
+          <div class="title">${link.searchParam ? '<svg class="title-search-icon" aria-hidden="true"><use href="#icon-search"/></svg>' : ''}${highlightMatch(link.title, inputEl.value)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
           ${link.description ? `<div class="desc">${highlightMatch(link.description, inputEl.value)}</div>` : ''}
           <div class="url-hint">${esc(domain)} &middot; Added ${formatDate(link.createdAt)}</div>
           ${paramHint}
@@ -559,7 +630,8 @@ function onResultClick(e) {
     if (!isNaN(idx) && results[idx]) {
       const { link, queryParam } = results[idx];
       if (link.searchParam && !queryParam) {
-        if (!inputEl.value.endsWith(' ')) inputEl.value += ' ';
+        selectedIndex = idx;
+        updateSelected();
         inputEl.focus();
       } else {
         openLink(link, queryParam);
@@ -574,6 +646,7 @@ function updateSelected() {
   });
   const sel = panelEl.querySelector('.result-item.selected');
   if (sel) sel.scrollIntoView({ block: 'nearest' });
+  syncGhostHint();
 }
 
 // ---- Confirm Delete ----
@@ -657,8 +730,6 @@ async function openLink(link, queryParam = null) {
 
 export async function renderPanels() {
   if (searchActive) return; // Don't overwrite search results
-  if (allLinksActive) { renderAllLinks(); return; } // Re-render all-links view
-
   const links = search.getCache();
   updateExportWarning();
   const [limitRecent, limitMostVisited] = await Promise.all([
@@ -686,50 +757,106 @@ export async function renderPanels() {
     `;
     return;
   }
-  if (pinned.length === 0 && visits.length === 0 && mostVisited.length === 0) {
+  const favLinks = links.filter(l => l.favorite);
+  if (favLinks.length === 0 && pinned.length === 0 && visits.length === 0 && mostVisited.length === 0) {
     panelEl.innerHTML = '';
     return;
   }
 
-  let html = '';
+  if (activeHomeTab === null) {
+    activeHomeTab = await db.getSetting('homeTab', 'favorites');
+    if (!HOME_TABS.some(t => t.id === activeHomeTab)) activeHomeTab = 'favorites';
+  }
 
-  // 01 // Favorites (pinned links + pinned queries)
-  const favLinks = links.filter(l => l.favorite);
-  if (favLinks.length > 0 || pinned.length > 0) {
-    html += '<div class="recent-heading">Favorites</div>';
-    for (const link of favLinks) {
-      html += buildPanelItem(link);
+  const tabStrip = HOME_TABS.map(t =>
+    `<button class="home-tab${t.id === activeHomeTab ? ' active' : ''}" data-tab="${t.id}">${t.label}</button>`
+  ).join('');
+
+  let body = '';
+  if (activeHomeTab === 'favorites') {
+    if (favLinks.length === 0 && pinned.length === 0) {
+      body = '<div class="tab-empty">No favorites yet &mdash; star a link to add one.</div>';
+    } else {
+      for (const link of favLinks) body += buildPanelItem(link);
+      for (const p of pinned) body += buildPanelItem(p.link, false, null, p.queryParam);
     }
-    for (const p of pinned) {
-      html += buildPanelItem(p.link, false, null, p.queryParam);
+  } else if (activeHomeTab === 'recent') {
+    if (visits.length === 0) {
+      body = '<div class="tab-empty">No recent visits &mdash; open a link to start.</div>';
+    } else {
+      for (const { link, queryParam } of visits) body += buildPanelItem(link, true, null, queryParam);
+    }
+  } else if (activeHomeTab === 'mostVisited') {
+    if (mostVisited.length === 0) {
+      body = '<div class="tab-empty">No visit history yet.</div>';
+    } else {
+      for (const { link, visitCount, queryParam } of mostVisited) body += buildPanelItem(link, false, visitCount, queryParam);
+    }
+  } else if (activeHomeTab === 'all') {
+    body = await renderAllLinksTabBody();
+  } else if (activeHomeTab === 'tags') {
+    const tagCounts = new Map();
+    for (const l of links) {
+      for (const t of (l.tags || [])) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+    }
+    if (tagCounts.size === 0) {
+      body = '<div class="tab-empty">No tags yet &mdash; add #tags to your links when editing.</div>';
+    } else {
+      const sorted = [...tagCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      body = `<div class="tag-chip-grid">${
+        sorted.map(([tag]) =>
+          `<button class="tag-chip" data-tag="${esc(tag)}">#${esc(tag)}</button>`
+        ).join('')
+      }</div>`;
     }
   }
 
-  if (visits.length > 0) {
-    html += '<div class="recent-heading">Recently Visited</div>';
-    for (const { link, queryParam } of visits) {
-      html += buildPanelItem(link, true, null, queryParam);
-    }
-  }
+  panelEl.innerHTML = `<div class="home-tabs">${tabStrip}</div><div class="home-tab-body">${body}</div>`;
 
-  if (mostVisited.length > 0) {
-    html += '<div class="recent-heading">Most Visited</div>';
-    for (const { link, visitCount, queryParam } of mostVisited) {
-      html += buildPanelItem(link, false, visitCount, queryParam);
-    }
-  }
+  panelEl.querySelectorAll('.tag-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      const tag = chip.dataset.tag;
+      inputEl.value = '#' + tag;
+      clearEl.classList.add('visible');
+      performSearch(inputEl.value);
+      inputEl.focus();
+      caretCtrl?.updateCaret?.();
+    });
+  });
 
-  panelEl.innerHTML = html;
+  panelEl.querySelectorAll('.home-tab').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const next = btn.dataset.tab;
+      if (next === activeHomeTab) return;
+      activeHomeTab = next;
+      await db.setSetting('homeTab', next);
+      renderPanels();
+    });
+  });
+
+  panelEl.querySelectorAll('.sort-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const key = btn.dataset.sort;
+      if (allLinksSort === key) {
+        allLinksDir = allLinksDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        allLinksSort = key;
+        allLinksDir = 'desc';
+      }
+      renderPanels();
+    });
+  });
+
   attachPanelEvents(panelEl, links);
 }
 
 // ---- All Links View ----
 
-async function renderAllLinks() {
+async function renderAllLinksTabBody() {
   const links = search.getCache();
   if (links.length === 0) {
-    panelEl.innerHTML = '';
-    return;
+    return '<div class="tab-empty">No links yet.</div>';
   }
 
   const stats = await db.getVisitStats();
@@ -769,13 +896,7 @@ async function renderAllLinks() {
     { key: 'title', label: 'Title' },
   ];
 
-  const sortHTML = sortButtons.map(s => {
-    const active = allLinksSort === s.key;
-    return `<button class="sort-btn${active ? ' active' : ''}" data-sort="${s.key}">${active ? dirIcon + ' ' : ''}${s.label}</button>`;
-  }).join('');
-
-  let html = `<div class="recent-heading">All Links</div>`;
-  html += `<div class="sort-bar">${sortButtons.map(s => {
+  let html = `<div class="sort-bar">${sortButtons.map(s => {
     const active = allLinksSort === s.key;
     return `<button class="sort-btn${active ? ' active' : ''}" data-sort="${s.key}">${active ? dirIcon + ' ' : ''}${s.label}</button>`;
   }).join('')}</div>`;
@@ -791,7 +912,7 @@ async function renderAllLinks() {
         </button>
         ${faviconHTML(link, 28)}
         <div class="info">
-          <div class="title">${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
+          <div class="title">${link.searchParam ? '<svg class="title-search-icon" aria-hidden="true"><use href="#icon-search"/></svg>' : ''}${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
           <div class="url-hint">${esc(domain)}${badge}${last}</div>
         </div>
         <div class="actions">
@@ -806,25 +927,7 @@ async function renderAllLinks() {
     `;
   }
 
-  panelEl.innerHTML = html;
-
-  // Sort button events
-  panelEl.querySelectorAll('.sort-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const key = btn.dataset.sort;
-      if (allLinksSort === key) {
-        allLinksDir = allLinksDir === 'desc' ? 'asc' : 'desc';
-      } else {
-        allLinksSort = key;
-        allLinksDir = 'desc';
-      }
-      renderAllLinks();
-    });
-  });
-
-  // Item events
-  attachPanelEvents(panelEl, links);
+  return html;
 }
 
 function buildPanelItem(link, showHide = false, visitCount = null, queryParam = null) {
@@ -839,7 +942,7 @@ function buildPanelItem(link, showHide = false, visitCount = null, queryParam = 
       </button>
       ${faviconHTML(link, 28)}
       <div class="info">
-        <div class="title">${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${queryDisplay}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
+        <div class="title">${link.searchParam ? '<svg class="title-search-icon" aria-hidden="true"><use href="#icon-search"/></svg>' : ''}${esc(link.title)}${link.searchParam ? '<span class="param-badge">{...}</span>' : ''}${queryDisplay}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
         <div class="url-hint">${esc(domain)}${visitBadge}</div>
       </div>
       <div class="actions">
@@ -883,11 +986,23 @@ function attachPanelEvents(container, links) {
       const link = links.find(l => l.id === id);
       if (link) {
         if (link.searchParam && !queryParam) {
-          // Needs a search term — focus input with keyword pre-filled
-          inputEl.value = (link.keywords[0] || link.title.split(' ')[0].toLowerCase()) + ' ';
-          inputEl.dispatchEvent(new Event('input'));
+          // Needs a search term — focus input with keyword pre-filled and
+          // show the ghost-hint behavior used in arrow navigation.
+          const keyword = link.keywords[0] || link.title.split(' ')[0].toLowerCase();
+          inputEl.value = keyword + ' ';
+          autoAppendedSpace = true;
           clearEl.classList.add('visible');
+          performSearch(inputEl.value);
+          // Pick this specific link as the selected result, if it's present.
+          const idx = results.findIndex(r => r.link.id === link.id && !r.queryParam);
+          if (idx >= 0) {
+            selectedIndex = idx;
+            updateSelected();
+          } else {
+            syncGhostHint();
+          }
           inputEl.focus();
+          caretCtrl?.updateCaret?.();
         } else if (link.searchParam && queryParam) {
           openLink(link, queryParam);
         } else {
@@ -945,8 +1060,8 @@ async function openModal(linkId, prefillTitle = '') {
   overlay.innerHTML = `
     <div class="modal">
       <div class="modal-header">
-        <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
         <div class="modal-title">${isEdit ? 'Edit Link' : 'Add Link'}</div>
+        <button class="modal-close" aria-label="Close"><svg><use href="#icon-x"/></svg></button>
       </div>
 
       ${isEdit ? `<div class="modal-meta">Added ${formatDate(link.createdAt)}${link.updatedAt !== link.createdAt ? ` · Edited ${formatDate(link.updatedAt)}` : ''}</div>` : ''}
@@ -1026,7 +1141,7 @@ async function openModal(linkId, prefillTitle = '') {
   const removeBtn = overlay.querySelector('#favicon-remove');
   const saveBtn = overlay.querySelector('#btn-save');
   const deleteBtn = overlay.querySelector('#btn-delete');
-  const backBtn = overlay.querySelector('.modal-back');
+  const backBtn = overlay.querySelector('.modal-close');
 
   titleInput.focus();
 
@@ -1093,8 +1208,13 @@ async function openModal(linkId, prefillTitle = '') {
     }
     if (!valid) return;
 
-    // Check for duplicate URL (skip self when editing)
-    const existing = search.getCache().find(l => l.url === url && (!isEdit || l.id !== currentEditId));
+    // Check for duplicate URL (skip self when editing). Uses the same
+    // normalization as the db layer, so www./case/trailing-slash variants
+    // are caught instantly without a round-trip.
+    const normUrl = db.normalizeURLForCompare(url);
+    const existing = search.getCache().find(l =>
+      db.normalizeURLForCompare(l.url) === normUrl && (!isEdit || l.id !== currentEditId)
+    );
     if (existing) {
       urlInput.classList.add('field-error');
       showToast(`Duplicate URL — already saved as "${existing.title}"`, 'error');
@@ -1125,8 +1245,13 @@ async function openModal(linkId, prefillTitle = '') {
       closeModal();
       showToast(isEdit ? 'Link updated!' : 'Link added!');
     } catch (err) {
-      console.error('Save failed:', err);
-      showToast('Save failed: ' + err.message, 'error');
+      if (err.name === 'DuplicateURLError') {
+        urlInput.classList.add('field-error');
+        showToast(`Duplicate URL — already saved as "${err.existing.title}"`, 'error');
+      } else {
+        console.error('Save failed:', err);
+        showToast('Save failed: ' + err.message, 'error');
+      }
       saveBtn.disabled = false;
       saveBtn.textContent = 'Save';
     }
@@ -1170,8 +1295,8 @@ async function openSettingsModal() {
   overlay.innerHTML = `
     <div class="modal">
       <div class="modal-header">
-        <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
         <div class="modal-title">Settings</div>
+        <button class="modal-close" aria-label="Close"><svg><use href="#icon-x"/></svg></button>
       </div>
 
       <div class="form-group">
@@ -1210,7 +1335,7 @@ async function openSettingsModal() {
   fabEl.classList.add('hidden');
 
   const close = () => { overlay.remove(); fabEl.classList.remove('hidden'); };
-  overlay.querySelector('.modal-back').addEventListener('click', close);
+  overlay.querySelector('.modal-close').addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
   // Stepper button logic
@@ -1261,8 +1386,8 @@ function openAboutModal() {
   overlay.innerHTML = `
     <div class="modal about-modal">
       <div class="modal-header">
-        <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
         <div class="modal-title">About</div>
+        <button class="modal-close" aria-label="Close"><svg><use href="#icon-x"/></svg></button>
       </div>
       <div class="about-body">
         <p>Quick Links is a local-first bookmark launcher &mdash; a fast, keyboard-driven way to find and open the sites you reach for most.</p>
@@ -1284,7 +1409,7 @@ function openAboutModal() {
   fabEl.classList.add('hidden');
 
   const close = () => { overlay.remove(); fabEl.classList.remove('hidden'); };
-  overlay.querySelector('.modal-back').addEventListener('click', close);
+  overlay.querySelector('.modal-close').addEventListener('click', close);
   overlay.querySelector('#about-close').addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 }
@@ -1319,27 +1444,18 @@ async function onExport() {
   overlay.innerHTML = `
     <div class="modal export-modal">
       <div class="modal-header">
-        <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
         <div class="modal-title">Export</div>
+        <button class="modal-close" aria-label="Close"><svg><use href="#icon-x"/></svg></button>
+      </div>
+      <div class="export-filter-wrap">
+        <svg class="export-filter-icon"><use href="#icon-search"/></svg>
+        <input type="text" class="export-filter-input" id="export-filter" placeholder="Filter links... #tag" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       </div>
       <div class="export-toolbar">
         <button class="sort-btn" id="export-toggle-all" title="Toggle all"><svg style="width:14px;height:14px"><use href="#icon-check-square"/></svg> Toggle all</button>
-        <span class="export-count" id="export-count">${links.length} selected</span>
+        <span class="export-count" id="export-count"></span>
       </div>
-      <div class="export-list" id="export-list">
-        ${links.map(link => `
-          <div class="export-list-item selected" data-link-id="${link.id}">
-            <button class="action-btn check-btn" data-check-id="${link.id}" aria-label="Select">
-              <svg><use href="#icon-check-square"/></svg>
-            </button>
-            ${faviconHTML(link, 24)}
-            <div class="info">
-              <div class="title">${esc(link.title)}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
-              <div class="url-hint">${esc(extractDomain(link.url))}</div>
-            </div>
-          </div>
-        `).join('')}
-      </div>
+      <div class="export-list" id="export-list"></div>
       <div class="modal-footer">
         <span class="export-hint">Selected links won't include visit history</span>
         <button class="btn-save" id="export-download">Export</button>
@@ -1351,50 +1467,96 @@ async function onExport() {
   fabEl.classList.add('hidden');
 
   const close = () => { overlay.remove(); fabEl.classList.remove('hidden'); };
-  overlay.querySelector('.modal-back').addEventListener('click', close);
+  overlay.querySelector('.modal-close').addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
   const countEl = overlay.querySelector('#export-count');
   const toggleAllBtn = overlay.querySelector('#export-toggle-all');
   const downloadBtn = overlay.querySelector('#export-download');
+  const listEl = overlay.querySelector('#export-list');
+  const filterInput = overlay.querySelector('#export-filter');
 
-  function updateCount() {
-    countEl.textContent = `${selectedIds.size} selected`;
-    downloadBtn.disabled = selectedIds.size === 0;
+  let visibleLinks = links;
+
+  function renderList() {
+    if (visibleLinks.length === 0) {
+      listEl.innerHTML = '<div class="export-empty">No links match.</div>';
+      return;
+    }
+    listEl.innerHTML = visibleLinks.map(link => {
+      const isSel = selectedIds.has(link.id);
+      return `
+        <div class="export-list-item${isSel ? ' selected' : ''}" data-link-id="${link.id}">
+          <button class="action-btn check-btn" data-check-id="${link.id}" aria-label="Select">
+            <svg><use href="#icon-${isSel ? 'check-square' : 'square'}"/></svg>
+          </button>
+          ${faviconHTML(link, 24)}
+          <div class="info">
+            <div class="title">${esc(link.title)}${(link.tags || []).map(t => `<span class="tag-badge">#${t}</span>`).join('')}</div>
+            <div class="url-hint">${esc(extractDomain(link.url))}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
   }
 
-  // Individual checkbox toggles
-  overlay.querySelectorAll('.export-list-item').forEach(el => {
-    el.addEventListener('click', () => {
-      const id = el.dataset.linkId;
-      if (selectedIds.has(id)) {
-        selectedIds.delete(id);
-        el.classList.remove('selected');
-        el.querySelector('use').setAttribute('href', '#icon-square');
-      } else {
-        selectedIds.add(id);
-        el.classList.add('selected');
-        el.querySelector('use').setAttribute('href', '#icon-check-square');
-      }
-      updateCount();
-    });
+  function updateCount() {
+    const total = selectedIds.size;
+    const filtered = filterInput.value.trim().length > 0;
+    countEl.textContent = filtered
+      ? `${total} selected · ${visibleLinks.length} shown`
+      : `${total} selected`;
+    downloadBtn.disabled = total === 0;
+    let label;
+    if (total === 0) label = 'Export';
+    else if (total === links.length) label = `Export all (${total})`;
+    else label = `Export ${total} link${total === 1 ? '' : 's'}`;
+    downloadBtn.textContent = label;
+  }
+
+  function applyFilter() {
+    const q = filterInput.value.trim();
+    if (q === '') {
+      visibleLinks = links;
+    } else {
+      visibleLinks = search.search(q).map(r => r.link);
+    }
+    renderList();
+    updateCount();
+  }
+
+  // Initial render
+  renderList();
+  updateCount();
+
+  // Filter input
+  filterInput.addEventListener('input', applyFilter);
+
+  // Delegated click on list — toggle individual selection
+  listEl.addEventListener('click', (e) => {
+    const item = e.target.closest('.export-list-item');
+    if (!item) return;
+    const id = item.dataset.linkId;
+    if (selectedIds.has(id)) {
+      selectedIds.delete(id);
+      item.classList.remove('selected');
+      item.querySelector('use').setAttribute('href', '#icon-square');
+    } else {
+      selectedIds.add(id);
+      item.classList.add('selected');
+      item.querySelector('use').setAttribute('href', '#icon-check-square');
+    }
+    updateCount();
   });
 
-  // Toggle all
+  // Toggle all — operates on the currently-visible subset only
   toggleAllBtn.addEventListener('click', () => {
-    const allSelected = selectedIds.size === links.length;
-    overlay.querySelectorAll('.export-list-item').forEach(el => {
-      const id = el.dataset.linkId;
-      if (allSelected) {
-        selectedIds.delete(id);
-        el.classList.remove('selected');
-        el.querySelector('use').setAttribute('href', '#icon-square');
-      } else {
-        selectedIds.add(id);
-        el.classList.add('selected');
-        el.querySelector('use').setAttribute('href', '#icon-check-square');
-      }
-    });
+    const allVisibleSelected = visibleLinks.length > 0 && visibleLinks.every(l => selectedIds.has(l.id));
+    for (const link of visibleLinks) {
+      if (allVisibleSelected) selectedIds.delete(link.id);
+      else selectedIds.add(link.id);
+    }
+    renderList();
     updateCount();
   });
 
@@ -1471,8 +1633,8 @@ function openImportModal(data, isShare, existingCount) {
   overlay.innerHTML = `
     <div class="modal">
       <div class="modal-header">
-        <button class="modal-back" aria-label="Close"><svg><use href="#icon-arrow-left"/></svg></button>
         <div class="modal-title">Import</div>
+        <button class="modal-close" aria-label="Close"><svg><use href="#icon-x"/></svg></button>
       </div>
       <div class="import-info">
         <p>This file contains <strong>${data.links.length} link(s)</strong>${isShare ? ' (shared bundle)' : ' (full backup)'}.</p>
@@ -1495,11 +1657,12 @@ function openImportModal(data, isShare, existingCount) {
   fabEl.classList.add('hidden');
 
   const close = () => { overlay.remove(); fabEl.classList.remove('hidden'); };
-  overlay.querySelector('.modal-back').addEventListener('click', close);
+  overlay.querySelector('.modal-close').addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
   overlay.querySelector('#import-merge').addEventListener('click', async () => {
     close();
+    showToast(`Importing ${data.links.length} link(s)…`, 'success', 10000);
     try {
       const result = await db.importDataMerge(data);
       await search.invalidateCache();
@@ -1514,6 +1677,7 @@ function openImportModal(data, isShare, existingCount) {
   overlay.querySelector('#import-replace').addEventListener('click', async () => {
     if (!confirm(`Replace all ${existingCount} existing link(s)? This cannot be undone.`)) return;
     close();
+    showToast(`Importing ${data.links.length} link(s)…`, 'success', 10000);
     try {
       await db.importData(data);
       await search.invalidateCache();

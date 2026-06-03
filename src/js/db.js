@@ -88,7 +88,45 @@ export function normalizeTags(raw) {
 
 // ---- Link CRUD ----
 
+// Canonical form used for duplicate detection. Lowercases scheme + host,
+// strips a trailing slash, and removes a `www.` prefix. Path/query/fragment
+// case is preserved (some servers care). Falls back to raw trim on parse
+// failures so non-URL strings (e.g. mid-edit) still compare deterministically.
+export function normalizeURLForCompare(raw) {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    const u = new URL(trimmed);
+    u.hostname = u.hostname.toLowerCase().replace(/^www\./, '');
+    u.protocol = u.protocol.toLowerCase();
+    let out = u.toString();
+    if (out.endsWith('/') && u.pathname === '/' && !u.search && !u.hash) {
+      out = out.slice(0, -1);
+    }
+    return out;
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
+
+export class DuplicateURLError extends Error {
+  constructor(existing) {
+    super(`A link with this URL already exists: "${existing.title}"`);
+    this.name = 'DuplicateURLError';
+    this.existing = existing;
+  }
+}
+
+async function findByURL(url, excludeId = null) {
+  const norm = normalizeURLForCompare(url);
+  if (!norm) return null;
+  const all = await getAllLinks();
+  return all.find(l => l.id !== excludeId && normalizeURLForCompare(l.url) === norm) || null;
+}
+
 export async function addLink({ title, description, url, keywords, tags, favicon, searchParam }) {
+  const dup = await findByURL(url);
+  if (dup) throw new DuplicateURLError(dup);
   const store = await txn('links', 'readwrite');
   const link = {
     id: crypto.randomUUID(),
@@ -108,6 +146,10 @@ export async function addLink({ title, description, url, keywords, tags, favicon
 }
 
 export async function updateLink(id, changes) {
+  if (changes.url !== undefined) {
+    const dup = await findByURL(changes.url, id);
+    if (dup) throw new DuplicateURLError(dup);
+  }
   const store = await txn('links', 'readwrite');
   const existing = await promisify(store.get(id));
   if (!existing) throw new Error(`Link ${id} not found`);
@@ -165,12 +207,18 @@ export async function deleteLink(id) {
   const tx2 = db.transaction('visits', 'readwrite');
   const visitStore = tx2.objectStore('visits');
   const index = visitStore.index('linkId');
-  let cursor = await promisify(index.openCursor(IDBKeyRange.only(id)));
-  while (cursor) {
-    cursor.delete();
-    cursor = await promisify(cursor.continue());
-  }
-  await new Promise((res, rej) => { tx2.oncomplete = res; tx2.onerror = rej; });
+  const req = index.openCursor(IDBKeyRange.only(id));
+  await new Promise((resolve, reject) => {
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      cursor.delete();
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error);
+    tx2.oncomplete = resolve;
+    tx2.onerror = () => reject(tx2.error);
+  });
 }
 
 export async function getLink(id) {
@@ -495,36 +543,62 @@ export async function importDataMerge(data) {
     throw new Error('Invalid or unsupported export format');
   }
 
+  // Normalize existing URLs once so the dup check matches the rest of the app
+  // (handles www./case/trailing-slash variants).
   const existing = await getAllLinks();
-  const existingURLs = new Set(existing.map(l => l.url));
+  const existingNorm = new Set(existing.map(l => normalizeURLForCompare(l.url)));
+  // Also dedup within the imported batch itself — two records that normalize
+  // to the same URL shouldn't both be added.
+  const importedNorm = new Set();
 
-  let added = 0;
+  // Pre-build records and decide skip vs add up-front. This keeps the
+  // IndexedDB transaction tight — once it's opened we only do .add() calls.
+  const recordsToAdd = [];
   let skipped = 0;
-
+  const now = Date.now();
   for (const link of data.links) {
-    if (existingURLs.has(link.url)) {
+    const url = link.url || '';
+    const norm = normalizeURLForCompare(url);
+    if (!norm || existingNorm.has(norm) || importedNorm.has(norm)) {
       skipped++;
       continue;
     }
-    const record = {
-      id: crypto.randomUUID(), // always new ID to avoid collisions
+    importedNorm.add(norm);
+    recordsToAdd.push({
+      id: crypto.randomUUID(),
       title: link.title || '',
       description: link.description || '',
-      url: link.url || '',
+      url,
       keywords: normalizeKeywords(link.keywords),
       tags: normalizeTags(link.tags),
       favicon: base64ToBlob(link.faviconBase64),
       favorite: link.favorite || false,
       searchParam: link.searchParam || false,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    const store = await txn('links', 'readwrite');
-    await promisify(store.add(record));
-    added++;
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
-  return { added, skipped };
+  if (recordsToAdd.length === 0) {
+    return { added: 0, skipped };
+  }
+
+  // Single readwrite transaction for all the adds. We do NOT await each
+  // request individually — IndexedDB batches them inside one transaction
+  // and we just wait for `tx.oncomplete`.
+  const db = await openDB();
+  const tx = db.transaction('links', 'readwrite');
+  const store = tx.objectStore('links');
+  for (const record of recordsToAdd) {
+    store.add(record);
+  }
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Import transaction aborted'));
+  });
+
+  return { added: recordsToAdd.length, skipped };
 }
 
 async function clearStore(db, storeName) {
@@ -543,12 +617,18 @@ export async function deleteVisitsForLink(linkId) {
   const tx = db.transaction('visits', 'readwrite');
   const store = tx.objectStore('visits');
   const index = store.index('linkId');
-  let cursor = await promisify(index.openCursor(IDBKeyRange.only(linkId)));
-  while (cursor) {
-    cursor.delete();
-    cursor = await promisify(cursor.continue());
-  }
-  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = rej; });
+  const req = index.openCursor(IDBKeyRange.only(linkId));
+  await new Promise((resolve, reject) => {
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      cursor.delete();
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 // ---- Settings ----

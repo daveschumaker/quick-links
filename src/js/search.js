@@ -163,8 +163,10 @@ export function search(query) {
 
 export function debounce(fn, ms = 150) {
   let timer;
-  return function (...args) {
+  const debounced = function (...args) {
     clearTimeout(timer);
     timer = setTimeout(() => fn.apply(this, args), ms);
   };
+  debounced.cancel = () => clearTimeout(timer);
+  return debounced;
 }
