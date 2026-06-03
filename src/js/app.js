@@ -36,3 +36,27 @@ async function init() {
 
 // Boot
 init();
+
+// Register the service worker for offline support. Relative path so it
+// works at the site root or under a subpath like /tools/quick-links/.
+// On a new version, reload once the new SW activates so users get the
+// fresh assets without having to close every tab first.
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      reg.addEventListener('updatefound', () => {
+        const newWorker = reg.installing;
+        if (!newWorker) return;
+        newWorker.addEventListener('statechange', () => {
+          if (newWorker.state === 'activated' && navigator.serviceWorker.controller) {
+            // Only reload if there's an existing controller — on a
+            // brand-new install there's no "old version" to swap out.
+            window.location.reload();
+          }
+        });
+      });
+    }).catch((err) => {
+      console.warn('SW registration failed:', err);
+    });
+  });
+}
