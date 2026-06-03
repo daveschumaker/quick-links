@@ -1628,10 +1628,13 @@ async function onImport(e) {
 }
 
 function openImportModal(data, isShare, existingCount) {
+  const selectedIds = new Set(data.links.map(l => l.id));
+  let visibleLinks = data.links;
+
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.innerHTML = `
-    <div class="modal">
+    <div class="modal export-modal">
       <div class="modal-header">
         <div class="modal-title">Import</div>
         <button class="modal-close" aria-label="Close"><svg><use href="#icon-x"/></svg></button>
@@ -1640,14 +1643,23 @@ function openImportModal(data, isShare, existingCount) {
         <p>This file contains <strong>${data.links.length} link(s)</strong>${isShare ? ' (shared bundle)' : ' (full backup)'}.</p>
         <p>You currently have <strong>${existingCount} link(s)</strong>.</p>
       </div>
-      <div class="import-actions">
+      <div class="export-filter-wrap">
+        <svg class="export-filter-icon"><use href="#icon-search"/></svg>
+        <input type="text" class="export-filter-input" id="import-filter" placeholder="Filter links... #tag" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <div class="export-toolbar">
+        <button class="sort-btn" id="import-toggle-all" title="Toggle all"><svg style="width:14px;height:14px"><use href="#icon-check-square"/></svg> Toggle all</button>
+        <span class="export-count" id="import-count"></span>
+      </div>
+      <div class="export-list" id="import-list"></div>
+      <div class="modal-footer import-footer">
         <button class="import-option" id="import-merge">
           <div class="import-option-title">Merge</div>
-          <div class="import-option-desc">Add new links alongside your existing ones. Duplicates (same URL) are skipped.</div>
+          <div class="import-option-desc">Add selected links alongside your existing ones. Duplicates (same URL) are skipped.</div>
         </button>
         <button class="import-option import-option-danger" id="import-replace">
           <div class="import-option-title">Replace All</div>
-          <div class="import-option-desc">Delete all current links and replace with the imported data.</div>
+          <div class="import-option-desc">Delete all current links and replace with only the selected imported links.</div>
         </button>
       </div>
     </div>
@@ -1660,11 +1672,109 @@ function openImportModal(data, isShare, existingCount) {
   overlay.querySelector('.modal-close').addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
-  overlay.querySelector('#import-merge').addEventListener('click', async () => {
+  const countEl = overlay.querySelector('#import-count');
+  const toggleAllBtn = overlay.querySelector('#import-toggle-all');
+  const mergeBtn = overlay.querySelector('#import-merge');
+  const replaceBtn = overlay.querySelector('#import-replace');
+  const listEl = overlay.querySelector('#import-list');
+  const filterInput = overlay.querySelector('#import-filter');
+
+  function renderList() {
+    if (visibleLinks.length === 0) {
+      listEl.innerHTML = '<div class="export-empty">No links match.</div>';
+      return;
+    }
+    listEl.innerHTML = visibleLinks.map(link => {
+      const isSel = selectedIds.has(link.id);
+      const faviconImg = link.faviconBase64
+        ? `<img class="favicon" width="24" height="24" src="data:image/png;base64,${link.faviconBase64}" alt="">`
+        : '<div class="favicon-placeholder" style="width:24px;height:24px"></div>';
+      return `
+        <div class="export-list-item${isSel ? ' selected' : ''}" data-link-id="${link.id}">
+          <button class="action-btn check-btn" data-check-id="${link.id}" aria-label="Select">
+            <svg><use href="#icon-${isSel ? 'check-square' : 'square'}"/></svg>
+          </button>
+          ${faviconImg}
+          <div class="info">
+            <div class="title">${esc(link.title)}${(link.tags || []).map(t => `<span class="tag-badge">#${esc(t)}</span>`).join('')}</div>
+            <div class="url-hint">${esc(extractDomain(link.url))}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function updateCount() {
+    const total = selectedIds.size;
+    const filtered = filterInput.value.trim().length > 0;
+    countEl.textContent = filtered
+      ? `${total} selected · ${visibleLinks.length} shown`
+      : `${total} selected`;
+    mergeBtn.disabled = total === 0;
+    replaceBtn.disabled = total === 0;
+  }
+
+  function applyFilter() {
+    const q = filterInput.value.trim().toLowerCase();
+    if (!q) {
+      visibleLinks = data.links;
+    } else {
+      const isTag = q.startsWith('#');
+      const needle = isTag ? q.slice(1) : q;
+      visibleLinks = data.links.filter(l => {
+        if (isTag) return (l.tags || []).some(t => t.toLowerCase().includes(needle));
+        const hay = [l.title, l.description, l.url, l.keywords, ...(l.tags || [])].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(needle);
+      });
+    }
+    renderList();
+    updateCount();
+  }
+
+  // Initial render
+  renderList();
+  updateCount();
+
+  // Filter input
+  filterInput.addEventListener('input', applyFilter);
+
+  // Delegated click on list — toggle individual selection
+  listEl.addEventListener('click', (e) => {
+    const item = e.target.closest('.export-list-item');
+    if (!item) return;
+    const id = item.dataset.linkId;
+    if (selectedIds.has(id)) {
+      selectedIds.delete(id);
+      item.classList.remove('selected');
+      item.querySelector('use').setAttribute('href', '#icon-square');
+    } else {
+      selectedIds.add(id);
+      item.classList.add('selected');
+      item.querySelector('use').setAttribute('href', '#icon-check-square');
+    }
+    updateCount();
+  });
+
+  // Toggle all — operates on the currently-visible subset only
+  toggleAllBtn.addEventListener('click', () => {
+    const allVisibleSelected = visibleLinks.length > 0 && visibleLinks.every(l => selectedIds.has(l.id));
+    for (const link of visibleLinks) {
+      if (allVisibleSelected) selectedIds.delete(link.id);
+      else selectedIds.add(link.id);
+    }
+    renderList();
+    updateCount();
+  });
+
+  // Merge
+  mergeBtn.addEventListener('click', async () => {
+    if (selectedIds.size === 0) return;
+    const filteredLinks = data.links.filter(l => selectedIds.has(l.id));
+    const filteredData = { ...data, links: filteredLinks };
     close();
-    showToast(`Importing ${data.links.length} link(s)…`, 'success', 10000);
+    showToast(`Importing ${filteredLinks.length} link(s)…`, 'success', 10000);
     try {
-      const result = await db.importDataMerge(data);
+      const result = await db.importDataMerge(filteredData);
       await search.invalidateCache();
       await renderPanels();
       showToast(`Added ${result.added} link(s), skipped ${result.skipped} duplicate(s)`);
@@ -1674,12 +1784,20 @@ function openImportModal(data, isShare, existingCount) {
     }
   });
 
-  overlay.querySelector('#import-replace').addEventListener('click', async () => {
-    if (!confirm(`Replace all ${existingCount} existing link(s)? This cannot be undone.`)) return;
+  // Replace All
+  replaceBtn.addEventListener('click', async () => {
+    if (selectedIds.size === 0) return;
+    const filteredLinks = data.links.filter(l => selectedIds.has(l.id));
+    if (!confirm(`Replace all ${existingCount} existing link(s) with ${filteredLinks.length} selected link(s)? This cannot be undone.`)) return;
+    const filteredData = { ...data, links: filteredLinks };
+    if (Array.isArray(data.visits)) {
+      const selSet = new Set(filteredLinks.map(l => l.id));
+      filteredData.visits = data.visits.filter(v => selSet.has(v.linkId));
+    }
     close();
-    showToast(`Importing ${data.links.length} link(s)…`, 'success', 10000);
+    showToast(`Importing ${filteredLinks.length} link(s)…`, 'success', 10000);
     try {
-      await db.importData(data);
+      await db.importData(filteredData);
       await search.invalidateCache();
       await renderPanels();
       const count = search.getCache().length;

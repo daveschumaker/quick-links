@@ -1150,7 +1150,7 @@ body.footer-expanded .fab {
   font-size: 15px;
   line-height: 1.6;
   color: var(--text);
-  margin-bottom: 22px;
+  margin-bottom: 14px;
 }
 .import-info p { margin-bottom: 8px; }
 .import-info strong { color: var(--green-soft); }
@@ -1184,6 +1184,22 @@ body.footer-expanded .fab {
 }
 .import-option-danger .import-option-title { color: var(--danger); text-shadow: none; }
 .import-option-danger:hover { border-color: rgba(239, 106, 106, 0.4); background: var(--danger-bg); }
+
+/* Import modal footer with action buttons */
+.import-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+.import-footer .import-option:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.import-footer .import-option:disabled:hover {
+  border-color: var(--border);
+  background: var(--bg-0);
+}
 
 /* ---- Toast (terminal log line) ---- */
 .toast {
