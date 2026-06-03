@@ -16,7 +16,7 @@
   font-style: normal;
   font-weight: 900;
   font-display: swap;
-  src: url('../../fonts/Fraunces-Black.woff2') format('woff2');
+  src: url('../fonts/Fraunces-Black.woff2') format('woff2');
 }
 @font-face {
   /* Empirically tuned: x-height-based size-adjust under-shrinks for the
@@ -38,14 +38,14 @@
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('../../fonts/Newsreader-Regular.woff2') format('woff2');
+  src: url('../fonts/Newsreader-Regular.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Newsreader';
   font-style: normal;
   font-weight: 500;
   font-display: swap;
-  src: url('../../fonts/Newsreader-Medium.woff2') format('woff2');
+  src: url('../fonts/Newsreader-Medium.woff2') format('woff2');
 }
 @font-face {
   /* See note on Fraunces Fallback above — same empirical-tune approach. */
@@ -64,28 +64,28 @@
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('../../fonts/JetBrainsMono-Regular.woff2') format('woff2');
+  src: url('../fonts/JetBrainsMono-Regular.woff2') format('woff2');
 }
 @font-face {
   font-family: 'JetBrains Mono';
   font-style: normal;
   font-weight: 500;
   font-display: swap;
-  src: url('../../fonts/JetBrainsMono-Medium.woff2') format('woff2');
+  src: url('../fonts/JetBrainsMono-Medium.woff2') format('woff2');
 }
 @font-face {
   font-family: 'JetBrains Mono';
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url('../../fonts/JetBrainsMono-SemiBold.woff2') format('woff2');
+  src: url('../fonts/JetBrainsMono-SemiBold.woff2') format('woff2');
 }
 @font-face {
   font-family: 'JetBrains Mono';
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url('../../fonts/JetBrainsMono-Bold.woff2') format('woff2');
+  src: url('../fonts/JetBrainsMono-Bold.woff2') format('woff2');
 }
 @font-face {
   /* Important: Chrome on macOS resolves local() by PostScript name only,
@@ -1682,6 +1682,23 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   border-top: 1px solid var(--border);
   padding-top: 14px;
   margin: 4px 0 0;
+}
+.about-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  text-decoration: none;
+  letter-spacing: 0.03em;
+  transition: color .15s;
+}
+.about-github:hover { color: var(--accent); }
+.about-github svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* ---- Utility ---- */

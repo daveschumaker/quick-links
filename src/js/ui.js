@@ -1464,6 +1464,7 @@ function openAboutModal() {
           <span><kbd>Esc</kbd> clear</span>
         </div>
         <p class="about-meta">Quick Links v1.0 &middot; data stored locally via IndexedDB</p>
+        <a class="about-github" href="https://github.com/daveschumaker/quick-links" target="_blank" rel="noopener"><svg><use href="#icon-github"/></svg>Source on GitHub</a>
       </div>
       <div class="modal-footer">
         <span></span>

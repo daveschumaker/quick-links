@@ -5,7 +5,11 @@ A fast, local-first bookmark launcher that lives entirely in your browser.
 Type a keyword, press Enter, and go. Everything — your links, favicons, visit history, settings — stays in IndexedDB. No account, no server, no telemetry. Install it as a PWA and it works offline.
 
 <p align="center">
-  <img src="images/quick-links-logo.png" alt="Quick Links screenshot" width="600">
+  <img src="images/screenshot.png" alt="Quick Links screenshot" width="600">
+</p>
+
+<p align="center">
+  <a href="https://dave.ly/tools/quick-links/"><strong>See it in action →</strong></a>
 </p>
 
 ## Search
@@ -72,9 +76,11 @@ Search scores by title match, keyword match, and description — with boosts for
 
 ## Getting started
 
+The app source lives in `./src`. Serve that directory directly with any
+static file server (ES modules require same-origin):
+
 ```bash
-# Any static file server works (ES modules require same-origin):
-python3 -m http.server 8000
+cd src && python3 -m http.server 8000
 # Open http://localhost:8000
 ```
 
