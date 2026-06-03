@@ -41,6 +41,7 @@
   --radius-sm: 8px;
   --max-width: 720px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
 }
 
 /* ---- Reset ---- */
@@ -110,7 +111,7 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 #app {
   max-width: var(--max-width);
   margin: 0 auto;
-  padding: 32px 18px 120px;
+  padding: calc(32px + var(--safe-top)) 18px 120px;
   position: relative;
   z-index: 1;
 }
