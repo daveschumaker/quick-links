@@ -763,7 +763,7 @@ export async function renderPanels() {
     URL.revokeObjectURL(img.dataset.faviconUrl);
   });
 
-  if (pinned.length === 0 && visits.length === 0 && mostVisited.length === 0 && links.length === 0) {
+  if (links.length === 0) {
     panelEl.innerHTML = `
       <div class="empty-state">
         <svg class="empty-icon"><use href="#icon-plus"/></svg>
@@ -774,10 +774,6 @@ export async function renderPanels() {
     return;
   }
   const favLinks = links.filter(l => l.favorite);
-  if (favLinks.length === 0 && pinned.length === 0 && visits.length === 0 && mostVisited.length === 0) {
-    panelEl.innerHTML = '';
-    return;
-  }
 
   if (activeHomeTab === null) {
     activeHomeTab = await db.getSetting('homeTab', 'favorites');

@@ -1348,6 +1348,7 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
 .import-footer {
   display: flex;
   flex-direction: column;
+  align-items: stretch; /* override .modal-footer's align-items: center so buttons fill width */
   gap: 12px;
   padding-top: 4px;
 }
@@ -1604,14 +1605,11 @@ input, textarea { font-family: inherit; caret-color: var(--green); }
   letter-spacing: 0.06em;
 }
 .export-list {
-  max-height: 50dvh;
-  overflow-y: auto;
+  /* No inner scroll — the modal itself scrolls. Nested scroll containers
+     produce two scrollbars and break the sticky modal header. */
   margin: 0 -22px;
   padding: 0 22px;
 }
-.export-list::-webkit-scrollbar { width: 7px; }
-.export-list::-webkit-scrollbar-track { background: transparent; }
-.export-list::-webkit-scrollbar-thumb { background: var(--green-dim); border-radius: 4px; }
 .export-list-item {
   display: flex;
   align-items: center;

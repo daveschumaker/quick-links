@@ -604,6 +604,15 @@ export async function exportLinks(linkIds) {
   };
 }
 
+/**
+ * Replace-all import: wipe existing data and write the imported payload.
+ *
+ * @param {object} data Export payload (version, type, links[], visits[]?).
+ * @returns {Promise<{added: number, skippedMalformed: number, skippedVisits: number}>}
+ *   - `added`: number of links written.
+ *   - `skippedMalformed`: links dropped because of bad URL / missing fields.
+ *   - `skippedVisits`: visit records dropped because they referenced a malformed link.
+ */
 export async function importData(data) {
   if (!data || typeof data.version !== 'number' || data.version < MIN_SUPPORTED_VERSION || data.version > CURRENT_EXPORT_VERSION) {
     throw new Error('Invalid or unsupported export format');
@@ -661,6 +670,16 @@ export async function importData(data) {
   return { added: records.length, skippedMalformed, skippedVisits };
 }
 
+/**
+ * Merge imported links into the existing DB, deduping against existing
+ * URLs and within the import batch.
+ *
+ * @param {object} data Export payload (version, type, links[], ...).
+ * @returns {Promise<{added: number, skippedDup: number, skippedMalformed: number}>}
+ *   - `added`: number of links written.
+ *   - `skippedDup`: skipped because URL collided with an existing or already-batched link.
+ *   - `skippedMalformed`: skipped because the URL was missing or unparseable.
+ */
 export async function importDataMerge(data) {
   if (!data || typeof data.version !== 'number' || data.version < MIN_SUPPORTED_VERSION || data.version > CURRENT_EXPORT_VERSION || !Array.isArray(data.links)) {
     throw new Error('Invalid or unsupported export format');
