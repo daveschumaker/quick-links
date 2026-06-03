@@ -1,3 +1,4 @@
 .ralph/
 node_modules/
 .test-shots/
+dist/

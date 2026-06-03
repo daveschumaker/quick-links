@@ -1,6 +1,6 @@
 # Quick Links
 
-A client-side bookmark launcher with typeahead search. No server, no build tools — just open `index.html`.
+A client-side bookmark launcher with typeahead search. Static ES-module app — no bundler, no runtime server.
 
 ## Features
 
@@ -14,15 +14,28 @@ A client-side bookmark launcher with typeahead search. No server, no build tools
 ## Usage
 
 ```bash
-# Any static file server works:
+# Any static file server works (ES modules require same-origin, so file:// is out):
 python3 -m http.server 8000
 # Then open http://localhost:8000
 ```
 
-Or just open `index.html` directly in your browser (ES modules require same-origin).
+## Build for deployment
+
+```bash
+npm run build       # writes a clean ./dist with only the files the app loads
+```
+
+Copy the contents of `dist/` to any static host.
+
+## Development
+
+```bash
+npm install         # installs vitest (for tests only — the app itself has no runtime deps)
+npm test            # runs the vitest suite
+```
 
 ## Tech Stack
 
-- Vanilla HTML, CSS, JavaScript (ES modules)
+- Vanilla HTML, CSS, JavaScript (ES modules) — no bundler, no transpilation
 - IndexedDB for storage
-- No dependencies
+- Vitest for tests (dev only)

@@ -1,10 +1,11 @@
 {
   "name": "quick-links",
   "version": "1.0.0",
-  "description": "A client-side bookmark launcher with typeahead search. No server, no build tools — just open `index.html`.",
+  "description": "A client-side bookmark launcher with typeahead search. Static ES-module app — no bundler, no runtime server.",
   "type": "commonjs",
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "build": "./build.sh"
   },
   "keywords": [],
   "author": "",
